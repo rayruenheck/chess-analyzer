@@ -28,16 +28,48 @@ JOB_FIELDS = [
 ]
 
 
-async def create_job(platform: str, username: str, max_games: int) -> str:
+async def create_job(
+    platform: str, username: str, max_games: int, owner: str | None = None
+) -> str:
     job_id = str(uuid.uuid4())
     db = get_db()
     await db.execute(
-        "INSERT INTO jobs (job_id, platform, username, max_games, status) "
-        "VALUES (?, ?, ?, ?, 'queued')",
-        (job_id, platform, username, max_games),
+        "INSERT INTO jobs (job_id, platform, username, max_games, owner, status) "
+        "VALUES (?, ?, ?, ?, ?, 'queued')",
+        (job_id, platform, username, max_games, owner),
     )
     await db.commit()
     return job_id
+
+
+async def count_jobs(status: str) -> int:
+    async with get_db().execute(
+        "SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)
+    ) as cursor:
+        return (await cursor.fetchone())[0]
+
+
+async def active_job(owner: str) -> dict | None:
+    """The analysis this person has waiting or running, if any."""
+    async with get_db().execute(
+        f"SELECT {', '.join(JOB_FIELDS)} FROM jobs "
+        "WHERE owner = ? AND status IN ('queued', 'running') LIMIT 1",
+        (owner,),
+    ) as cursor:
+        row = await cursor.fetchone()
+    return dict(zip(JOB_FIELDS, row)) if row else None
+
+
+async def queue_position(job_id: str) -> int | None:
+    """1 for next in line. None when there is room, so it is about to start."""
+    if await count_jobs("running") < settings.analysis_concurrency:
+        return None
+    async with get_db().execute(
+        "SELECT COUNT(*) FROM jobs WHERE status = 'queued' "
+        "AND rowid <= (SELECT rowid FROM jobs WHERE job_id = ?)",
+        (job_id,),
+    ) as cursor:
+        return (await cursor.fetchone())[0]
 
 
 # A player's saved games act as a job that is always finished, so the game list,
@@ -317,20 +349,11 @@ async def run_analysis_job(job_id: str, platform: str, username: str, max_games:
             )
 
         await _update_job(job_id, status="done")
-    except asyncio.CancelledError:
-        # BackgroundTasks die with the process, so a --reload restart or a Ctrl+C
-        # cancels an in-flight job. CancelledError stringifies to "", which used to
-        # land in the jobs table as a blank error and made this indistinguishable
-        # from a real crash. Record it explicitly and let the cancellation continue.
-        await _update_job(
-            job_id,
-            status="error",
-            error="Analysis was cancelled -- the server stopped or reloaded mid-job.",
-        )
-        raise
+    # Not CancelledError: a job cut off by a shutdown stays "running", and the queue
+    # resumes it on the next start.
     except Exception as exc:
         # str(exc) alone is empty for several exception types. The class name is
         # what makes a failed job diagnosable after the fact.
         detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-        await _update_job(job_id, status="error", error=detail)
         logger.exception("Analysis job %s failed", job_id)
+        await _update_job(job_id, status="error", error=detail)

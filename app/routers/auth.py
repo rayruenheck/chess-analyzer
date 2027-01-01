@@ -29,6 +29,9 @@ LICHESS_COOKIE = "lichess_login"
 CHESSCOM_COOKIE = "chesscom_login"
 
 LICHESS_LOGIN_SECONDS = 10 * 60
+# Tells visitors apart in the analysis line. It identifies a browser, not a person.
+GUEST_COOKIE = "guest"
+GUEST_SECONDS = 30 * 24 * 3600
 # Chess.com refreshes public profiles at most every 24 hours by its own docs, so the
 # code has to outlive a slow refresh comfortably.
 CHESSCOM_LOGIN_SECONDS = 3 * 24 * 3600
@@ -77,6 +80,18 @@ def _set_cookie(request: Request, response: Response, name: str, value: str, age
 
 async def current_user(request: Request) -> str | None:
     return await accounts.session_user(request.cookies.get(SESSION_COOKIE))
+
+
+async def requester(request: Request, response: Response) -> str:
+    """Who is asking: the logged-in user, or this browser when nobody is."""
+    user_id = await current_user(request)
+    if user_id:
+        return f"user:{user_id}"
+    guest = request.cookies.get(GUEST_COOKIE)
+    if not guest:
+        guest = secrets.token_urlsafe(16)
+        _set_cookie(request, response, GUEST_COOKIE, guest, GUEST_SECONDS)
+    return f"guest:{guest}"
 
 
 async def _complete(

@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     games_total INTEGER NOT NULL DEFAULT 0,
     games_done INTEGER NOT NULL DEFAULT 0,
     error TEXT,
+    -- Who asked ("user:..." or "guest:..."), so each person runs one at a time.
+    owner TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -182,6 +185,10 @@ CREATE TABLE IF NOT EXISTS pending_logins (
 # on an existing table, so new columns have to be ALTERed in for databases created
 # before they were introduced.
 ADDED_COLUMNS = {
+    "jobs": {
+        "owner": "TEXT",
+        "attempts": "INTEGER NOT NULL DEFAULT 0",
+    },
     "game_plies": {
         "move_san": "TEXT",
         "clock_after_seconds": "REAL",

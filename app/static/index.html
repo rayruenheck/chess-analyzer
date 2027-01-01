@@ -447,6 +447,7 @@ const MARKS = { blunder: "??", mistake: "?", inaccuracy: "?!" };
 const state = {
   jobId: null, gameId: null, game: null, moves: [], ply: 0, tab: "move",
   cache: {}, games: [], flipped: false, cites: {}, facts: {}, reviewing: null, rating: null, showArrow: true,
+  running: false, queued: false, notice: "", reportRun: null,
 };
 const $ = id => document.getElementById(id);
 
@@ -454,8 +455,8 @@ async function api(path, options) {
   const res = await fetch(path, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const detail = typeof data.detail === "string" ? data.detail : res.statusText;
-    throw Object.assign(new Error(detail), { status: res.status });
+    const detail = typeof data.detail === "string" ? data.detail : data.detail?.message || res.statusText;
+    throw Object.assign(new Error(detail), { status: res.status, jobId: data.detail?.job_id });
   }
   return data;
 }
@@ -475,6 +476,20 @@ function setHtml(el, html) {
 
 /* 503 is always a Claude key that is missing, rejected or out of credit, which the
    account window is where to fix. */
+const pause = ms => new Promise(next => setTimeout(next, ms));
+
+/* For polling work that carries on without us: rides out about a minute of a dropped
+   connection or a restarting server before giving up. */
+async function patiently(ask, onTrouble) {
+  for (let misses = 1; ; misses++) {
+    try { return await ask(); } catch (e) {
+      if ((e.status && e.status < 502) || misses >= 20) throw e;
+      onTrouble?.();
+      await pause(3000);
+    }
+  }
+}
+
 function errorHtml(e) {
   return `<p class="err">${esc(e.message)}</p>` +
     (e.status === 503 ? '<p><button data-open-account>Open your account</button></p>' : "");
@@ -1189,12 +1204,29 @@ function wireGameNumberLinks() {
   });
 }
 
+/* Written in the background, so leaving and coming back joins the same report.
+   Returns null once this view of it has been left or replaced. */
+async function waitForReport(speed) {
+  const run = state.reportRun = {};
+  const left = () => state.reportRun !== run || state.tab !== "report";
+  const { report_id } = await api(
+    `/feedback/report/${state.jobId}${speed ? "?speed=" + encodeURIComponent(speed) : ""}`, { method: "POST" });
+  for (let wait = 500; !left(); wait = 2000) {
+    await pause(wait);
+    if (left()) break;
+    const got = await patiently(() => api(`/feedback/reports/${report_id}`));
+    if (got.status === "done") return left() ? null : got.report;
+  }
+  return null;
+}
+
 async function loadReport() {
   if (!state.jobId) return renderTab('<span class="muted">Run an analysis first.</span>');
-  renderTab(`<span class="muted">${busy("Reading your games… this one takes a moment.")}</span>`);
+  renderTab(`<p class="muted">${busy("Reading your games…")}</p>
+    <p class="muted">A new report takes a minute or two. You can leave and come back; it keeps going.</p>`);
   try {
-    const speed = $("speedFilter").value;
-    const d = await api(`/feedback/report/${state.jobId}${speed ? "?speed=" + encodeURIComponent(speed) : ""}`);
+    const d = await waitForReport($("speedFilter").value);
+    if (!d) return;
     setCites(d.citations, d.facts);
     state.reviewing = null;
     const f = d.feedback;
@@ -1220,6 +1252,7 @@ async function loadReport() {
       </div>
       ${groundingHtml(d.grounding)}`);
   } catch (e) {
+    if (state.tab !== "report") return;
     renderTab(`${errorHtml(e)}
       <p class="muted">Nothing was saved, so retrying is safe once the cause is fixed.</p>`);
   }
@@ -1230,7 +1263,7 @@ function renderGames() {
   const list = $("gameList");
   if (!state.games.length) {
     $("gameCount").textContent = "";
-    setHtml(list, `<div style="padding:14px" class="muted">${state.running ? busy("Finding games…") : "No games found."}</div>`);
+    setHtml(list, `<div style="padding:14px" class="muted">${state.queued ? "Your games will appear here when your turn comes." : state.running ? busy("Finding games…") : "No games found."}</div>`);
     return;
   }
   const done = state.games.filter(g => g.analyzed).length;
@@ -1321,8 +1354,16 @@ async function runAnalysis() {
       }),
     });
     state.jobId = job_id;
+    state.notice = "";
     savePlace();
   } catch (e) {
+    if (e.jobId) {
+      // Show the analysis they already have, not a dead end.
+      state.jobId = e.jobId;
+      state.notice = e.message;
+      savePlace();
+      return watchJob();
+    }
     setHtml($("status"), `<span class="err">${esc(e.message)}</span>`);
     $("analyze").disabled = false;
     return;
@@ -1334,11 +1375,12 @@ async function runAnalysis() {
 async function watchJob(onGames) {
   $("analyze").disabled = true;
   try {
-    let going = await pollJob();
+    const poll = () => patiently(pollJob, () => setHtml($("status"), busy("Reconnecting…")));
+    let going = await poll();
     await onGames?.();
     while (going) {
-      await new Promise(next => setTimeout(next, 2000));
-      going = await pollJob();
+      await pause(2000);
+      going = await poll();
     }
   } catch (e) {
     setHtml($("status"), `<span class="err">${esc(e.message)}</span>`);
@@ -1348,13 +1390,27 @@ async function watchJob(onGames) {
 }
 
 /* Shows where the job is, and says whether it is still going. */
+function ordinal(n) {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th";
+  return n + suffix;
+}
+
 async function pollJob() {
   const job = await api(`/jobs/${state.jobId}`);
-  state.running = job.status === "running" || job.status === "queued";
-  setHtml($("status"), !state.running ? `${job.games_done} games analyzed`
+  state.queued = job.status === "queued";
+  state.running = job.status === "running" || state.queued;
+  if (!state.running) state.notice = "";
+  const place = job.queue_position;
+  const progress = !state.running ? `${job.games_done} games analyzed`
+    : state.queued ? busy(!place ? "Starting…" : place === 1 ? "You're next in line" : `You're ${ordinal(place)} in line`)
     : !job.games_total ? busy("Finding games…")
     : `<span class="ring" style="--done:${100 * job.games_done / job.games_total}" aria-hidden="true"></span>` +
-      `${job.games_done} of ${job.games_total} games analyzed`);
+      `${job.games_done} of ${job.games_total} games analyzed`;
+  setHtml($("status"), progress + (state.notice ? ` &middot; ${esc(state.notice)}` : ""));
+  if (state.notice) {
+    $("platform").value = job.platform;
+    $("username").value = job.username;
+  }
   $("progressBar").style.width =
     job.games_total ? (100 * job.games_done / job.games_total) + "%" : "0";
   // games rows are written before their plies are walked, so poll them every tick
