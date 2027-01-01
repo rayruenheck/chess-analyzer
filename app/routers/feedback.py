@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.routers.auth import current_user
-from app.services import accounts, api_keys, feedback, reports
+from app.services import accounts, api_keys, feedback, play, reports
 from app.services.feedback import AnalysisIncomplete
 from app.services.jobs import LIBRARY_PREFIX, library_id
 from app.services.llm import LLMUnavailable
@@ -53,6 +53,11 @@ class MoveFeedbackRequest(BaseModel):
     refresh: bool = False
 
 
+class PlayRequest(BaseModel):
+    ply: int = Field(ge=0)
+    moves: list[str] = Field(min_length=1, max_length=200)
+
+
 def _unavailable(exc: LLMUnavailable) -> HTTPException:
     return HTTPException(status_code=503, detail=str(exc))
 
@@ -79,6 +84,17 @@ async def game_moves(game_id: str, depth: int | None = None):
         return await feedback.game_moves(game_id, depth)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/game/{game_id}/play")
+async def play_on(game_id: str, request: PlayRequest):
+    """Plays other moves from a position in the game. Engine only -- no model call."""
+    try:
+        return await play.play(game_id, request.ply, request.moves)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/move")

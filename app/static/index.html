@@ -179,6 +179,8 @@
     position: relative; display: flex; align-items: center; justify-content: center;
     min-width: 0; min-height: 0; user-select: none;
   }
+  #board.playable { cursor: pointer; }
+  #board .picked { box-shadow: inset 0 0 0 4px var(--accent); }
   .sq-l { background: var(--light); } .sq-d { background: var(--dark); }
 
   /* Real piece artwork, referenced out of an inlined sprite. The unicode glyphs
@@ -427,6 +429,8 @@
   <dl>
     <dt>Black and white bar</dt><dd>Who is ahead. More white means White is doing better.</dd>
     <dt>Green arrow</dt><dd>The computer's best move from the position you're looking at.</dd>
+    <dt>Trying a move</dt><dd>Click a piece, then the square it should go to. Play both sides and see
+      where it leads.</dd>
     <dt><span class="sev-blunder">??</span> Blunder</dt><dd>A big mistake that can change who wins.</dd>
     <dt><span class="sev-mistake">?</span> Mistake</dt><dd>It clearly made your position worse.</dd>
     <dt><span class="sev-inaccuracy">?!</span> Inaccuracy</dt><dd>A small slip. There was something better.</dd>
@@ -494,6 +498,8 @@ const state = {
   cache: {}, games: [], flipped: false, cites: {}, facts: {}, reviewing: null, rating: null, showArrow: true,
   running: false, queued: false, notice: "", reportRun: null,
   done: false, speeds: [], speed: "", written: {},
+  // Moves being tried out from state.ply, one server answer per move. Null in the game itself.
+  line: null, picked: null,
 };
 const $ = id => document.getElementById(id);
 
@@ -719,6 +725,8 @@ function renderBoard(fen, lastMove, checkedKing) {
   });
   if (state.flipped) squares.reverse();
 
+  state.picked = null;
+  $("board").classList.toggle("playable", !!state.game);
   const cells = [];
   for (const [rank, file, piece] of squares) {
     const name = "abcdefgh"[file] + (8 - rank);
@@ -728,7 +736,7 @@ function renderBoard(fen, lastMove, checkedKing) {
     // Coordinates ride the outer edge of the board as it is currently oriented.
     const edgeRank = state.flipped ? rank === 0 : rank === 7;
     const edgeFile = state.flipped ? file === 7 : file === 0;
-    cells.push(`<div class="${classes.join(" ")}">
+    cells.push(`<div class="${classes.join(" ")}" data-sq="${name}" data-piece="${piece || ""}">
       ${edgeRank ? `<span class="coord file">${name[0]}</span>` : ""}
       ${edgeFile ? `<span class="coord rank">${name[1]}</span>` : ""}
       ${piece ? pieceHtml(piece) : ""}</div>`);
@@ -816,15 +824,16 @@ function showCaption(number, cp, mate, matedBy) {
   const ahead = matedBy || (mate != null ? (mate > 0 ? "white" : "black") : cp >= 0 ? "white" : "black");
   const good = ahead === mine;
   const size = Math.abs(cp ?? 0);
-  const words = matedBy ? (good ? "Checkmate. You won." : "Checkmate. You lost.")
+  const words = linePosition()?.over === "draw" ? "It's a draw."
+    : matedBy ? (good ? "Checkmate. You won." : "Checkmate. You lost.")
     : mate != null ? (good ? "You can force checkmate." : "Your opponent can force checkmate.")
     : cp == null ? ""
     : size < 60 ? "The position is about even."
     : size < 150 ? (good ? "You're slightly better." : "You're slightly worse.")
     : size < 300 ? (good ? "You're clearly better." : "You're clearly worse.")
     : (good ? "You're winning." : "You're losing.");
-  const turn = state.ply % 2 ? "black" : "white";
-  const arrow = state.showArrow && state.moves[state.ply]?.best_uci
+  const turn = shownFen().split(" ")[1] === "w" ? "white" : "black";
+  const arrow = state.showArrow && shownBest()
     ? ` The green arrow is ${turn === mine ? "your" : "your opponent's"} best move now.` : "";
   box.textContent = words + arrow;
   box.title = `Computer's score: ${number}`;
@@ -885,7 +894,87 @@ function renderMoves() {
   }
 }
 
+/* ---- trying out moves -------------------------------------------------- */
+const linePosition = () => state.line?.steps.at(-1);
+const shownFen = () => linePosition()?.fen ?? (state.ply ? state.moves[state.ply - 1].fen_after : START_FEN);
+const shownBest = () => linePosition() ? linePosition().best_move : state.moves[state.ply]?.best_uci;
+
+function redraw() {
+  if (!linePosition()) return goTo(state.ply);
+  const p = linePosition();
+  renderBoard(p.fen, p.moves.at(-1), checkedKingSquare(p.fen, p.check));
+  renderArrow(p.best_move);
+  setEvalBar(p.score_cp, p.mate_in, p.winner);
+  $("plyLabel").textContent = `trying ${moveName(state.ply + p.san.length, p.san.at(-1))}`;
+  if (state.tab === "move") renderMoveTab();
+}
+
+async function tryMove(uci) {
+  if (state.line?.busy) return;
+  const line = state.line ??= { steps: [], busy: false };
+  line.busy = true;
+  $("boardCaption").textContent = "Checking that move…";
+  try {
+    const position = await api(`/feedback/game/${state.gameId}/play`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ply: state.ply, moves: [...(linePosition()?.moves ?? []), uci] }),
+    });
+    // The reader may have gone back to the game while this was being checked.
+    if (state.line !== line) return;
+    line.steps.push(position);
+    line.busy = false;
+    selectTab("move");
+    redraw();
+  } catch (e) {
+    if (state.line !== line) return;
+    line.busy = false;
+    if (!line.steps.length) state.line = null;
+    redraw();
+    $("boardCaption").textContent = e.message;
+  }
+}
+
+function stepBack() {
+  if (!linePosition()) return goTo(state.ply - 1);
+  if (state.line.busy) return;
+  state.line.steps.pop();
+  redraw();
+}
+
+function pickSquare(el) {
+  if (!state.game || state.line?.busy || linePosition()?.over) return;
+  const { sq, piece } = el.dataset;
+  const whiteToMove = shownFen().split(" ")[1] === "w";
+  const movable = piece && (piece === piece.toUpperCase()) === whiteToMove;
+  const from = state.picked;
+  if (from && from !== sq && !movable) return tryMove(from + sq);
+  $("board").querySelector(".picked")?.classList.remove("picked");
+  state.picked = movable && from !== sq ? sq : null;
+  if (state.picked) el.classList.add("picked");
+}
+
+function lineHtml() {
+  const p = linePosition();
+  const text = p.san.map((san, i) => {
+    const ply = state.ply + i + 1;
+    return i === 0 || ply % 2 ? moveName(ply, san) : san;
+  }).join(" ");
+  const instead = state.moves[state.ply];
+  return `<div class="card rule">
+      <h4>Trying it out</h4>
+      <p><code>${esc(text)}</code></p>
+      ${instead ? `<p class="muted">In the game: ${esc(moveName(state.ply + 1, instead.played_san))}</p>` : ""}
+      <p>${p.over ? "The game would end here." : "Play the next move for either side, or let the computer pick it."}</p>
+    </div>
+    <div class="actions">
+      ${p.best_move ? '<button class="primary" id="playBest">Play the best move</button>' : ""}
+      <button id="takeBack">Take back</button>
+      <button data-ply-go="${state.ply}">Back to the game</button></div>`;
+}
+
 function goTo(ply) {
+  state.line = null;
   state.ply = Math.max(0, Math.min(ply, state.moves.length));
   const m = state.ply === 0 ? null : state.moves[state.ply - 1];
   const fen = m ? m.fen_after : START_FEN;
@@ -993,11 +1082,19 @@ function gameStartHtml() {
 function renderMoveTab() {
   const body = $("tabBody");
   if (!state.game) { body.innerHTML = welcomeHtml(); return; }
+  if (linePosition()) {
+    body.innerHTML = lineHtml();
+    if ($("playBest")) $("playBest").onclick = () => tryMove(linePosition().best_move);
+    $("takeBack").onclick = stepBack;
+    return;
+  }
   if (state.ply === 0) { body.innerHTML = gameStartHtml(); return; }
   const m = state.moves[state.ply - 1];
   const cached = state.cache[m.fen_before_key];
   const next = ownSlips().find(({ ply }) => ply > state.ply);
-  const nav = `<div class="actions">
+  const nav = `<p class="note">To try a move of your own, click a piece and then a square.</p>
+    <div class="actions">
+      ${m.is_player_move ? `<button data-ply-go="${state.ply - 1}">Try a different move</button>` : ""}
       ${next ? `<button data-ply-go="${next.ply}">Next mistake ›</button>` : ""}
       <button data-ply-go="0">Biggest mistakes in this game</button></div>`;
   const facts = `
@@ -1878,18 +1975,19 @@ $("username").onkeydown = e => { if (e.key === "Enter") runAnalysis(); };
 $("helpBtn").onclick = () => $("helpDialog").showModal();
 $("helpDialog").onclick = e => { if (e.target.closest("[data-close-help]")) $("helpDialog").close(); };
 $("first").onclick = () => goTo(0);
-$("prev").onclick = () => goTo(state.ply - 1);
+$("prev").onclick = stepBack;
 $("next").onclick = () => goTo(state.ply + 1);
 $("last").onclick = () => goTo(state.moves.length);
-$("flip").onclick = () => { state.flipped = !state.flipped; renderSeats(); goTo(state.ply); };
+$("flip").onclick = () => { state.flipped = !state.flipped; renderSeats(); redraw(); };
 $("arrowToggle").onclick = () => {
   state.showArrow = !state.showArrow;
   $("arrowToggle").classList.toggle("off", !state.showArrow);
-  goTo(state.ply);
+  redraw();
 };
+$("board").onclick = e => { const el = e.target.closest("[data-sq]"); if (el) pickSquare(el); };
 document.onkeydown = e => {
   if (/INPUT|SELECT/.test(document.activeElement.tagName) || document.querySelector("dialog[open]")) return;
-  if (e.key === "ArrowLeft") goTo(state.ply - 1);
+  if (e.key === "ArrowLeft") stepBack();
   if (e.key === "ArrowRight") goTo(state.ply + 1);
   if (e.key === "Home") goTo(0);
   if (e.key === "End") goTo(state.moves.length);
