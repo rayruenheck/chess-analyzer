@@ -25,10 +25,13 @@ class LLMUnavailable(RuntimeError):
     """There is no usable API key, so routers can return a clear 503."""
 
 
+NO_KEY = "Coaching needs a Claude API key. Log in and add yours to your account."
+
+
 def get_client(api_key: str | None) -> anthropic.AsyncAnthropic:
     """A client for one request. Never shared, so one user's key cannot serve another."""
     if not api_key:
-        raise LLMUnavailable("Coaching needs a Claude API key. Log in and add yours to your account.")
+        raise LLMUnavailable(NO_KEY)
     return anthropic.AsyncAnthropic(api_key=api_key)
 
 

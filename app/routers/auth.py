@@ -5,6 +5,7 @@ that is granted its users prove ownership by putting a one-time code in the Loca
 field of their public profile, which the public API lets us read back.
 """
 
+import hashlib
 import hmac
 import logging
 import re
@@ -62,7 +63,7 @@ class ClaudeKey(BaseModel):
 
 
 def _base_url(request: Request) -> str:
-    return (settings.public_url or str(request.base_url)).rstrip("/")
+    return settings.site_url or str(request.base_url).rstrip("/")
 
 
 def _set_cookie(request: Request, response: Response, name: str, value: str, age: int) -> None:
@@ -87,6 +88,12 @@ async def requester(request: Request, response: Response) -> str:
     user_id = await current_user(request)
     if user_id:
         return f"user:{user_id}"
+    # On Railway every request carries the visitor's address, so clearing cookies does
+    # not buy a second place in line. Hashed, because only telling them apart matters.
+    address = request.headers.get("x-real-ip") if settings.railway_project_id else None
+    if address:
+        salted = f"{settings.key_encryption_secret}:{address}"
+        return f"guest:{hashlib.sha256(salted.encode()).hexdigest()}"
     guest = request.cookies.get(GUEST_COOKIE)
     if not guest:
         guest = secrets.token_urlsafe(16)

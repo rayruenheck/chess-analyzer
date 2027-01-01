@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # built from it. Empty means "whatever host the request came in on", which is
     # right locally; set it when hosted, where a proxy can hide the real address.
     public_url: str = ""
+    # Both set by Railway itself, never by hand.
+    railway_project_id: str = ""
+    railway_public_domain: str = ""
 
     # Claude writes the coaching prose. It never evaluates positions -- Stockfish is
     # the source of truth, and the model only explains numbers it is handed.
@@ -62,6 +65,18 @@ class Settings(BaseSettings):
     # report at high effort can spend most of it reasoning before it starts writing;
     # too low a ceiling truncates the JSON mid-string and the whole call is wasted.
     llm_max_tokens: int = 32000
+
+    @property
+    def site_url(self) -> str:
+        """The address users visit, when it is known."""
+        if self.public_url:
+            return self.public_url.rstrip("/")
+        return f"https://{self.railway_public_domain}" if self.railway_public_domain else ""
+
+    @property
+    def hosted(self) -> bool:
+        """Open to strangers, rather than running on someone's own computer."""
+        return bool(self.site_url or self.railway_project_id)
 
 
 settings = Settings()

@@ -75,13 +75,14 @@ class StockfishPool:
 
         try:
             yield engine
-        except Exception:
-            # A search that raised may have left the process unusable. Drop it and
-            # let the pool grow a fresh one rather than handing the wreck onward.
+        except (Exception, asyncio.CancelledError):
+            # A search that raised may have left the process unusable, and one that was
+            # cancelled is still running. Drop it and let the pool grow a fresh one
+            # rather than handing the wreck onward.
             async with self._lock:
                 self._started -= 1
             with contextlib.suppress(Exception):
-                await engine.quit()
+                await asyncio.wait_for(engine.quit(), 5)
             raise
         else:
             self._idle.put_nowait(engine)
@@ -184,6 +185,19 @@ class StockfishPool:
             "best_move": result.move.uci() if result.move else None,
             "ponder": result.ponder.uci() if result.ponder else None,
         }
+
+    async def rest(self) -> None:
+        """Stops engines nobody is using. The next search starts them again.
+
+        They hold several hundred megabytes between them, which a host bills for
+        around the clock.
+        """
+        async with self._lock:
+            while not self._idle.empty():
+                engine = self._idle.get_nowait()
+                self._started -= 1
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(engine.quit(), 5)
 
     async def close(self) -> None:
         async with self._lock:

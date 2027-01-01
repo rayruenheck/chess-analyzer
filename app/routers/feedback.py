@@ -1,7 +1,7 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.routers.auth import current_user
 from app.services import accounts, api_keys, feedback, reports
@@ -40,7 +40,7 @@ async def claude_key(request: Request) -> str | None:
 class MoveFeedbackRequest(BaseModel):
     fen: str
     move: str
-    depth: int | None = None
+    depth: int | None = Field(default=None, ge=1, le=24)
     rating: int | None = None
     refresh: bool = False
 

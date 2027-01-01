@@ -17,7 +17,7 @@ class Platform(str, Enum):
 
 class AnalyzeJobRequest(BaseModel):
     platform: Platform
-    username: str
+    username: str = Field(min_length=1, max_length=50)
     max_games: int = Field(default=20, ge=1, le=100)
 
 

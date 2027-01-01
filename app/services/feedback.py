@@ -23,7 +23,7 @@ import chess
 from app.config import settings
 from app.db import get_db
 from app.schemas import GameFeedback, MoveFeedback, OpeningCoach, PlayerReport
-from app.services import classify, evaluation, explorer, facts, insights, llm, position
+from app.services import cache, classify, evaluation, explorer, facts, insights, llm, position
 from app.services import motifs, probes, tablebase
 from app.services import validate
 from app.services import jobs as jobs_service
@@ -558,6 +558,11 @@ async def explain_move(
         raise ValueError(f"{move_uci} is not legal in this position")
     board.push(move)
     fen_after = normalize_fen(board.fen())
+
+    # A position never evaluated has no saved explanation either, so without a key this
+    # can only end in a refusal. Say so before the engine does any work for it.
+    if not api_key and not await cache.get_evaluation(fen_before, depth):
+        raise llm.LLMUnavailable(llm.NO_KEY)
 
     before_eval, _ = await evaluation.get_or_analyze(fen_before, depth)
     after_eval, _ = await evaluation.get_or_analyze(fen_after, depth)

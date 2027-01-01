@@ -70,6 +70,8 @@ def test_someone_elses_key_is_never_shared(client, slow_report):
         app.dependency_overrides.pop(claude_key)
     gate["open"] = True
     assert len(set(ids)) == 3
+    for report_id in ids:
+        collect(client, report_id)
     assert [call[2] for call in calls] == ["key-a", "key-b", None]
 
 

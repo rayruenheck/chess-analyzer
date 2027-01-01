@@ -155,6 +155,125 @@ async def test_a_database_failure_puts_the_job_back(world, monkeypatch):
     assert calls == [job_id, job_id]
 
 
+async def test_a_second_copy_waits_until_the_first_lets_go(world):
+    """A deploy runs both versions at once. Only one may work the line."""
+    first, started, _ = world
+    job_id = await first.submit("user:a", "lichess", "a", 5)
+    await until(lambda: started == ["a"])
+
+    second = AnalysisQueue()
+    await second.start()
+    try:
+        await asyncio.sleep(0.05)
+        assert started == ["a"], "restarted what the first copy is still running"
+        assert await status(job_id) == "running"
+
+        await first.stop()
+        await second._tend()
+        await until(lambda: started == ["a", "a"])
+    finally:
+        await second.stop()
+        await first.start()  # For the fixture to stop.
+
+
+async def test_a_dead_copy_is_replaced_once_its_lease_lapses(world):
+    first, started, _ = world
+    await first.submit("user:a", "lichess", "a", 5)
+    await until(lambda: started == ["a"])
+    await get_db().execute("UPDATE queue_lease SET expires_at = 0")
+    second = AnalysisQueue()
+    await second.start()
+    try:
+        await until(lambda: started == ["a", "a"])
+        # The first copy was only slow. It notices and stops.
+        await first._tend()
+        assert first._workers == []
+    finally:
+        await second.stop()
+
+
+async def test_work_stops_before_an_unrenewed_lease_can_lapse(world, monkeypatch):
+    queue, started, _ = world
+    monkeypatch.setattr("app.services.analysis_queue.RENEW_SECONDS", 0.01)
+    await queue.stop()
+    await queue.start()
+    await queue.submit("user:a", "lichess", "a", 5)
+    await until(lambda: started == ["a"])
+
+    async def unreachable():
+        raise ConnectionError("database gone")
+
+    monkeypatch.setattr(queue, "_take_lease", unreachable)
+    await asyncio.sleep(0.05)
+    assert queue._workers, "one failed renewal is no reason to stop"
+    queue._held_until = 0
+    await until(lambda: not queue._workers)
+
+
+async def test_engines_stop_when_idle_but_never_during_an_analysis(world, monkeypatch):
+    queue, started, finish = world
+    rests = []
+
+    async def rest():
+        rests.append(1)
+
+    monkeypatch.setattr("app.services.analysis_queue.stockfish_engine.rest", rest)
+    monkeypatch.setattr("app.services.analysis_queue.IDLE_SECONDS", 0.01)
+    await queue.submit("user:a", "lichess", "a", 5)  # Wakes both workers; one stays idle.
+    await until(lambda: started == ["a"])
+    rests.clear()
+    await asyncio.sleep(0.05)
+    assert rests == []
+    finish("a")
+    await until(lambda: rests)
+
+
+async def test_resting_engines_come_back(monkeypatch):
+    from app.services.stockfish import StockfishPool
+
+    pool, spawned = StockfishPool(), []
+
+    class Engine:
+        async def quit(self):
+            pass
+
+    async def spawn():
+        spawned.append(1)
+        return Engine()
+
+    monkeypatch.setattr(pool, "_spawn", spawn)
+    for _ in range(2):
+        async with pool._engine():
+            await pool.rest()  # One in use is left alone.
+            assert pool._started == 1
+        await pool.rest()
+        assert pool._started == 0
+    assert len(spawned) == 2
+
+
+async def test_a_cancelled_search_gives_its_engine_slot_back(monkeypatch):
+    from app.services.stockfish import StockfishPool
+
+    pool, quits = StockfishPool(), []
+
+    class Engine:
+        async def analyse(self, *args, **kwargs):
+            await asyncio.Event().wait()
+
+        async def quit(self):
+            quits.append(self)
+
+    async def spawn():
+        return Engine()
+
+    monkeypatch.setattr(pool, "_spawn", spawn)
+    search = asyncio.create_task(pool.analyze_fen("8/8/8/8/8/8/8/K1k5 w - - 0 1"))
+    await asyncio.sleep(0.01)
+    search.cancel()
+    await asyncio.gather(search, return_exceptions=True)
+    assert (pool._started, len(quits)) == (0, 1)
+
+
 def test_guests_get_one_each_and_are_told_which_is_running(client, monkeypatch):
     async def forever(**job):
         await asyncio.Event().wait()
