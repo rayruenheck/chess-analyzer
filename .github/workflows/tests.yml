@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  pull_request:
+  # Railway's "Wait for CI" holds a deploy until this run on main passes.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its older run. Runs on main always finish,
+# because a deploy may be waiting for them.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      # No secrets and no Stockfish: the tests stub every outside service.
+      - run: python -m pytest
