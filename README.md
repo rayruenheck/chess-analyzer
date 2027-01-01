@@ -251,6 +251,11 @@ you only pay for feedback on games you actually open. Every response is cached i
 `refresh=true` to regenerate. The page only looks for saved coaching when a tab opens;
 writing something new always takes a button.
 
+The browser tab keeps a copy of what it has loaded (`remember()` in `index.html`), so going
+back to a game or report, or refreshing, doesn't load it again. The database stays the
+source of truth: the game list is always fetched, new games replace the report and
+openings, and a different login or a changed page drops every copy. Closing the tab clears them.
+
 **Plain words, not statistics.** The player reads what the numbers mean, never the numbers
 first: one habit to fix, one example, one thing to try. Figures go in each finding's
 evidence list, which the page keeps behind "Show the numbers". The rules are under "How to
