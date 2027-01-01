@@ -107,3 +107,9 @@ def test_rounding_and_ordinary_small_numbers_are_not_flagged():
         {"a": "About 7% of your endgame moves, in one of three games."}, PAYLOAD
     )
     assert result["ok"], result
+
+
+def test_link_markers_and_squares_are_not_invented_moves():
+    """`[[c1]]` is a link and "took on f3" is a place. Both used to raise a false alarm."""
+    assert validate.check({"a": "The bishop took on f3 at once [[c1]]."}, PAYLOAD)["ok"]
+    assert validate.check({"a": "You played 31.f3 here."}, PAYLOAD)["invented_moves"] == ["f3"]

@@ -495,7 +495,15 @@ async def find_book_exit(game: dict, plies: list[dict]) -> dict | None:
             stats = await explorer.get_lichess_stats(ply["fen_before"], rating, [speed])
         except Exception as exc:
             logger.warning("Opening explorer lookup failed: %s: %s", type(exc).__name__, exc)
-            raise ExplorerUnavailable(str(exc)) from exc
+            response = getattr(exc, "response", None)
+            if response is not None and response.status_code == 401:
+                raise ExplorerUnavailable(
+                    "Opening theory comparison is off: this server needs a valid Lichess "
+                    "token (LICHESS_TOKEN)."
+                ) from exc
+            raise ExplorerUnavailable(
+                "Lichess's opening explorer didn't respond, so there's no theory comparison."
+            ) from exc
 
         total = _game_count(stats)
         if total < MIN_BOOK_GAMES:
@@ -942,6 +950,7 @@ async def build_report(
     missed: list[dict] = []
     book_exits: list[dict] = []
     explorer_ok = True
+    explorer_problem = None
 
     for game in games:
         plies = await _load_plies(game["game_id"], depth)
@@ -974,10 +983,11 @@ async def build_report(
         if explorer_ok:
             try:
                 exit_ = await find_book_exit(game, plies)
-            except ExplorerUnavailable:
+            except ExplorerUnavailable as exc:
                 # One outage is enough evidence; stop hammering a dead service for
                 # every remaining game in the job.
                 explorer_ok = False
+                explorer_problem = str(exc)
             else:
                 if exit_:
                     book_exits.append(exit_)
@@ -1107,7 +1117,9 @@ async def build_report(
         "grounding": grounding,
         "by_time_control": payload["by_time_control"],
         "openings": payload["openings"],
-        "book_exits": payload["book_exits"],
+        # The reason is for the reader only. In the payload it would change the cache
+        # key, and every saved report would be billed again.
+        "book_exits": payload["book_exits"] if explorer_ok else {"unavailable": explorer_problem},
         "clock": payload["clock"],
         "conversion": payload["conversion"],
         "missed_punishment": payload["missed_punishment"],

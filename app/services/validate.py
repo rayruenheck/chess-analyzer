@@ -20,6 +20,12 @@ _SAN = re.compile(
     r"[a-h]x[a-h][1-8](?:=[QRBN])?|"
     r"[a-h][1-8](?:=[QRBN])?)[+#]?(?=[^\w]|$)"
 )
+# A lone square is usually a place ("took on f3"), so it only counts as a move when it
+# is numbered like one ("12.f3").
+_SQUARE = re.compile(r"[a-h][1-8]")
+_NUMBERED_PAWN_MOVE = re.compile(r"\d\.(?:\.\.)?\s?([a-h][1-8])\b")
+# Links the citation resolver put in the text. `[[c1]]` is not the move c1.
+_MARKER = re.compile(r"\[\[c\d+\]\]")
 _CASTLE = re.compile(r"\bO-O(?:-O)?[+#]?\b")
 _NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%?")
 
@@ -91,7 +97,8 @@ def _prose(feedback) -> str:
 
 def check(feedback, payload) -> dict:
     """Finds moves and numbers in `feedback` that are not in `payload`."""
-    text = _prose(feedback)
+    text = _MARKER.sub("", _prose(feedback))
+    numbered = set(_NUMBERED_PAWN_MOVE.findall(text))
     known_moves = _moves_in(payload)
     known_numbers = _numbers_in(payload)
 
@@ -100,6 +107,7 @@ def check(feedback, payload) -> dict:
             token.rstrip("+#")
             for token in _SAN.findall(text) + _CASTLE.findall(text)
             if token.rstrip("+#") not in known_moves
+            and (not _SQUARE.fullmatch(token.rstrip("+#")) or token.rstrip("+#") in numbered)
         }
     )
 
