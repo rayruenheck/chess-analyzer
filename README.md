@@ -321,8 +321,8 @@ sidebar.
   (`{"ply": 38, "moves": ["a7a8"]}`) and returns the new position, its evaluation and
   the best reply. Engine only.
 - `GET /puzzles/{theme}?rating=1500` -- real Lichess puzzles on one theme, such as
-  `rookEndgame`, with every position of the solution. A report's `puzzles` field names
-  the theme its advice points to.
+  `rookEndgame`, aimed about 200 above the rating, with every position of the
+  solution. A report's `puzzles` field names the theme its advice points to.
 - `GET /feedback/game/{game_id}` -- reviews one game: aggregate stats plus an
   explanation of the 2 to 4 moments that teach the most. With `saved_only=true` it returns
   only a review that already exists, and otherwise a 503 instead of a charge.

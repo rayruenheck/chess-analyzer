@@ -45,6 +45,9 @@ _ENDINGS = {
 # Enough to skip a few without asking Lichess again.
 BATCH = 15
 
+# How far above the player's game rating to aim, so that the puzzles stretch them.
+STRETCH = 200
+
 
 def _named_in(text: str) -> str | None:
     """The first theme the text mentions, by name or in a lichess.org/training link."""
@@ -81,7 +84,7 @@ def _difficulty(rating: int | None) -> str:
     if rating is None:
         return "normal"
     for below, name in ((1000, "easiest"), (1300, "easier"), (1600, "normal"), (1900, "harder")):
-        if rating < below:
+        if rating + STRETCH < below:
             return name
     return "hardest"
 

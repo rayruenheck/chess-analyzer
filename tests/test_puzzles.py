@@ -74,14 +74,21 @@ def test_a_puzzle_arrives_with_its_positions_and_a_broken_one_is_dropped(client,
     assert list(start["mates"]) == ["h5f7"]
     assert chess.Board(end["fen"]).is_checkmate()
     assert start["mates"]["h5f7"] == end["fen"]
-    assert lichess == [("rookEndgame", "normal")]
+    assert lichess == [("rookEndgame", "harder")]
 
 
 @pytest.mark.parametrize(
     "rating, difficulty",
-    [(None, "normal"), (800, "easiest"), (1200, "easier"), (1700, "harder"), (2100, "hardest")],
+    [
+        (None, "normal"),
+        (799, "easiest"),
+        (800, "easier"),
+        (1100, "normal"),
+        (1400, "harder"),
+        (1700, "hardest"),
+    ],
 )
-def test_difficulty_follows_the_rating(rating, difficulty):
+def test_difficulty_aims_200_above_the_rating(rating, difficulty):
     assert puzzles._difficulty(rating) == difficulty
 
 

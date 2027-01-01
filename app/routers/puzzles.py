@@ -8,7 +8,7 @@ router = APIRouter(prefix="/puzzles", tags=["puzzles"])
 
 @router.get("/{theme}")
 async def get_puzzles(theme: str, rating: int | None = None):
-    """Lichess puzzles on one theme, near a rating, with each position worked out."""
+    """Lichess puzzles on one theme, a little above a rating, with each position worked out."""
     try:
         found = await puzzles.get(theme, rating)
     except LookupError as exc:
