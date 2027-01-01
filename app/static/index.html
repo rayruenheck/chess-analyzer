@@ -419,11 +419,21 @@ const $ = id => document.getElementById(id);
 async function api(path, options) {
   const res = await fetch(path, options);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || res.statusText);
+  if (!res.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : res.statusText;
+    throw Object.assign(new Error(detail), { status: res.status });
+  }
   return data;
 }
 
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+
+/* 503 is always a Claude key that is missing, rejected or out of credit, which the
+   account window is where to fix. */
+function errorHtml(e) {
+  return `<p class="err">${esc(e.message)}</p>` +
+    (e.status === 503 ? '<p><button data-open-account>Open your account</button></p>' : "");
+}
 
 /* ---- citations ----------------------------------------------------------
    The server hands back prose containing [[c0]] markers plus a citations list
@@ -699,7 +709,8 @@ function renderMoveTab() {
       renderMoveTab();
     } catch (e) {
       btn.disabled = false; btn.textContent = "Explain this move";
-      body.insertAdjacentHTML("beforeend", `<p class="err">${esc(e.message)}</p>`);
+      body.querySelectorAll(".failure").forEach(el => el.remove());
+      body.insertAdjacentHTML("beforeend", `<div class="failure">${errorHtml(e)}</div>`);
     }
   };
 }
@@ -906,7 +917,7 @@ async function loadGameReview() {
     $("tabBody").querySelectorAll("[data-ply]").forEach(el => {
       el.onclick = e => { e.preventDefault(); goTo(+el.dataset.ply); };
     });
-  } catch (e) { renderTab(`<p class="err">${esc(e.message)}</p>`); }
+  } catch (e) { renderTab(errorHtml(e)); }
 }
 
 async function loadOpenings() {
@@ -927,7 +938,7 @@ async function loadOpenings() {
     $("tabBody").querySelectorAll("[data-open]").forEach(btn => {
       btn.onclick = () => coachOpening(list[+btn.dataset.open], btn);
     });
-  } catch (e) { renderTab(`<p class="err">${esc(e.message)}</p>`); }
+  } catch (e) { renderTab(errorHtml(e)); }
 }
 
 async function coachOpening(o, btn) {
@@ -959,7 +970,7 @@ async function coachOpening(o, btn) {
     $("backToOpenings").onclick = loadOpenings;
   } catch (e) {
     btn.disabled = false; btn.textContent = "Coach this opening";
-    btn.insertAdjacentHTML("afterend", `<p class="err">${esc(e.message)}</p>`);
+    btn.insertAdjacentHTML("afterend", errorHtml(e));
   }
 }
 
@@ -1001,7 +1012,7 @@ async function loadReport() {
       ${details("Conversion & missed punishment", conversionHtml(d.conversion, d.missed_punishment))}
       <p class="label">Drills</p><ul>${f.drills.map(x => `<li>${rich(x)}</li>`).join("")}</ul>`);
   } catch (e) {
-    renderTab(`<p class="err">${esc(e.message)}</p>
+    renderTab(`${errorHtml(e)}
       <p class="muted">Nothing was saved, so retrying is safe once the cause is fixed.</p>`);
   }
 }
@@ -1193,11 +1204,33 @@ function accountSection(platform) {
     </form></div>`;
 }
 
+function claudeKeySection() {
+  const key = account.claude_key;
+  if (!account.logged_in || !key?.can_save) return "";
+  const body = key.hint
+    ? `<div class="row"><span style="flex:1">Saved key ending in <b>${esc(key.hint)}</b></span>
+        <button data-act="removeKey">Remove</button></div>
+      <p>Coaching is billed to this key. To replace it, remove it first.</p>`
+    : `<p>${key.has_access
+          ? "You're using this server's key. You can add your own instead."
+          : "Written coaching runs on your own key, and Claude bills you for what you use."}
+        An API key is separate from a Claude subscription. Create one in the
+        <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a>,
+        and consider setting a spending limit there.</p>
+      <form class="row" data-form="claudeKey">
+        <input name="key" type="password" placeholder="sk-ant-…" aria-label="Claude API key"
+          autocomplete="off" spellcheck="false" required>
+        <button class="primary">Save key</button>
+      </form>
+      <p>It's checked with Claude, then stored encrypted.</p>`;
+  return `<div class="acct"><h3>Claude API key</h3>${body}</div>`;
+}
+
 function renderAccount(message, isError) {
   $("accountDialog").innerHTML = `
     <h2 id="accountTitle">${account.logged_in ? "Your accounts" : "Log in"}</h2>
     <p role="status" class="${isError ? "err" : ""}">${esc(message || "")}</p>
-    ${accountSection("lichess")}${accountSection("chesscom")}
+    ${accountSection("lichess")}${accountSection("chesscom")}${claudeKeySection()}
     <div class="row">${account.logged_in ? '<button data-act="logout">Log out</button>' : ""}
       <span style="flex:1"></span><button data-act="close">Close</button></div>`;
 }
@@ -1232,6 +1265,10 @@ const ACCOUNT_ACTIONS = {
   unlink: async btn => {
     await api(`/auth/accounts/${btn.dataset.platform}`, { method: "DELETE" });
     return `${PLATFORM_NAMES[btn.dataset.platform]} unlinked.`;
+  },
+  removeKey: async () => {
+    await api("/auth/claude-key", { method: "DELETE" });
+    return "Your key was removed from this app. To disable it everywhere, delete it in the Claude Console too.";
   },
   logout: async () => { await api("/auth/logout", { method: "POST" }); return "You're logged out."; },
 };
@@ -1276,16 +1313,22 @@ $("accountDialog").onclick = e => {
 };
 $("accountDialog").onsubmit = e => {
   e.preventDefault();
-  const username = e.target.elements.username.value.trim();
-  accountAction(e.target.querySelector("button"), async () => {
-    await api("/auth/chesscom/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username }),
-    });
+  const form = e.target;
+  const send = (path, method, body) => api(path, {
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  accountAction(form.querySelector("button"), async () => {
+    if (form.dataset.form === "claudeKey") {
+      await send("/auth/claude-key", "PUT", { key: form.elements.key.value.trim() });
+      return "Your key works and is saved. Coaching is ready to use.";
+    }
+    await send("/auth/chesscom/start", "POST", { username: form.elements.username.value.trim() });
     return "";
   });
 };
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-open-account]")) $("accountBtn").click();
+});
 
 async function startAccount() {
   const result = new URLSearchParams(location.search).get("login");
