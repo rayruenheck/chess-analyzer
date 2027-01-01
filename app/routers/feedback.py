@@ -1,8 +1,10 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.routers.auth import current_user
-from app.services import accounts, api_keys, feedback
+from app.services import accounts, api_keys, feedback, reports
 from app.services.feedback import AnalysisIncomplete
 from app.services.jobs import LIBRARY_PREFIX, library_id
 from app.services.llm import LLMUnavailable
@@ -141,6 +143,20 @@ async def coach_opening(
         raise _upstream(exc) from exc
 
 
+async def _collect(report: asyncio.Task) -> dict:
+    try:
+        # Shielded: the reader leaving must not stop a report others may be waiting for.
+        return await asyncio.shield(report)
+    except LLMUnavailable as exc:
+        raise _unavailable(exc) from exc
+    except AnalysisIncomplete as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise _upstream(exc) from exc
+
+
 @router.get("/report/{job_id}")
 async def player_report(
     job_id: str = Depends(job_or_saved),
@@ -152,14 +168,35 @@ async def player_report(
     """The cross-game coaching report for a finished analysis job.
 
     `speed` narrows it to one time control (bullet/blitz/rapid/classical/daily).
+    Waits for the whole report; POST to this path instead to have it written in the
+    background.
     """
-    try:
-        return await feedback.build_report(job_id, depth, refresh, speed, api_key)
-    except LLMUnavailable as exc:
-        raise _unavailable(exc) from exc
-    except AnalysisIncomplete as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise _upstream(exc) from exc
+    return await _collect(
+        reports.get(reports.start(job_id, depth, refresh, speed, api_key))
+    )
+
+
+@router.post("/report/{job_id}", status_code=202)
+async def start_report(
+    job_id: str = Depends(job_or_saved),
+    depth: int | None = None,
+    refresh: bool = False,
+    speed: str | None = None,
+    api_key: str | None = Depends(claude_key),
+):
+    """Starts the report in the background, or joins it if it is already being written."""
+    return {"report_id": reports.start(job_id, depth, refresh, speed, api_key)}
+
+
+@router.get("/reports/{report_id}")
+async def collect_report(report_id: str):
+    """A report started in the background: {"status": "running"}, or the report itself."""
+    report = reports.get(report_id)
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="The server restarted before this report was finished. Open it again to retry.",
+        )
+    if not report.done():
+        return {"status": "running"}
+    return {"status": "done", "report": await _collect(report)}

@@ -11,13 +11,18 @@ from app.clients.lichess_explorer import lichess_explorer_client
 from app.clients.lichess_tablebase import lichess_tablebase_client
 from app.db import close_db, init_db
 from app.routers import analysis, auth, chesscom, explorer, feedback, games, jobs, lichess
+from app.services import reports
+from app.services.analysis_queue import analysis_queue
 from app.services.stockfish import stockfish_engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await analysis_queue.start()
     yield
+    await analysis_queue.stop()
+    await reports.stop()
     await lichess_client.close()
     await chesscom_client.close()
     await lichess_explorer_client.close()

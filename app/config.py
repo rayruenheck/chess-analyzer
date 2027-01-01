@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     # Transposition table per engine, so the pool's total is this times the worker
     # count. Kept modest because sixteen processes at 256MB would swap.
     stockfish_hash_mb: int = 128
+    # Analyses running at once; the rest wait in line. They share the engines above,
+    # so raising this makes each one slower, not the whole lot faster.
+    analysis_concurrency: int = 2
+    # Analyses allowed to wait. Beyond this, new ones are turned away.
+    analysis_queue_limit: int = 20
 
     db_path: str = "data/chess_analyzer.db"
     # Hosted database. When the URL is set it is used instead of db_path.

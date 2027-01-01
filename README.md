@@ -78,9 +78,10 @@ Open http://127.0.0.1:8000/ for the app: enter a username, watch the analysis ru
 then step through any game with an eval bar, a color-coded move list, and a written
 review. `/docs` has the interactive Swagger UI.
 
-Leave off `--reload` for real analysis runs. Jobs run as FastAPI `BackgroundTasks`,
-so they die with the process: a reload cancels an in-flight job, which the job then
-records as a cancellation rather than a crash.
+Analyses wait in line in the database, so a restart only interrupts them: they resume
+at the next start, skipping games already finished. Run **one server process per
+database**. Two sharing one would both resume the same jobs, which includes a test copy
+pointed at your live Turso database.
 
 ### With Docker
 
@@ -132,7 +133,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-252 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+268 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
@@ -145,6 +146,8 @@ model without being stubbed fails as a recognisable 503 rather than quietly bill
 | `tests/test_endpoints.py` | Every route: shapes, status codes, the guards, and what each endpoint actually sends the model |
 | `tests/test_analysis.py` | The deterministic layers — severity, phase, timing, openings, conversion, platform parsing |
 | `tests/test_llm.py` | Caching, cache-key invalidation, and turning model failures into actionable errors |
+| `tests/test_queue.py` | The analysis line: turns, one per person, and resuming after a restart |
+| `tests/test_reports.py` | Background reports: shared while being written, never billed twice |
 | `tests/test_citations.py` | Game numbering, and resolving the model's `[G3#47]` tokens into links that cannot point at the wrong position |
 
 `seed()` writes rows rather than running the pipeline, which keeps the endpoint tests
@@ -193,12 +196,15 @@ produced confidently wrong coaching. Those are worth keeping honest:
 - `POST /analysis/best-move` — same request shape.
 
 **Bulk analysis jobs** — Stockfish at depth 18 over hundreds of positions takes
-minutes, so this doesn't run inline in a request. `POST /jobs/analyze` enqueues
-a `BackgroundTasks` job that fetches a player's game history, walks every game
-ply by ply, and evaluates+diffs+caches each position.
+minutes, so this doesn't run inline in a request. `POST /jobs/analyze` joins a line;
+each job fetches a player's game history, walks every game ply by ply, and
+evaluates+diffs+caches each position. `ANALYSIS_CONCURRENCY` (2) run at once, up to
+`ANALYSIS_QUEUE_LIMIT` (20) wait (then 429), and each person has one at a time: asking
+for the same one again returns it, and asking for a different one is a 409.
 - `POST /jobs/analyze` — `{"platform": "chesscom", "username": "hikaru", "max_games": 20}`
   → `{"job_id": "..."}`
-- `GET /jobs/{job_id}` — `{"status": "queued"|"running"|"done"|"error", "games_total", "games_done", "error"}`
+- `GET /jobs/{job_id}` — `{"status": "queued"|"running"|"done"|"error", "games_total", "games_done", "error"}`,
+  plus `queue_position` while it waits
 
 **Coaching feedback** -- Claude explains what the engine found
 
@@ -304,6 +310,10 @@ sidebar.
   `speed` narrows it to one time control, which is worth doing rather than averaging:
   a player's bullet and rapid habits are close to two different players, and pooling
   them hides both.
+- `POST /feedback/report/{job_id}` -- the same report written in the background. Returns a
+  `report_id` to poll at `GET /feedback/reports/{report_id}`. Asking again while it is
+  being written joins it, so it is billed once. A restart drops an unfinished report
+  rather than paying for it again unasked.
 
 The report is assembled from deterministic sections computed in
 `app/services/insights.py` -- the model is handed finished numbers, never asked to
