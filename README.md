@@ -158,7 +158,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-281 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+283 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
@@ -246,7 +246,14 @@ from inventing chess.
 All three tiers are on demand -- the analysis job itself never calls the model, so
 you only pay for feedback on games you actually open. Every response is cached in
 `llm_feedback` keyed by a hash of the exact request, so re-reads are free. Pass
-`refresh=true` to regenerate.
+`refresh=true` to regenerate. The page only looks for saved coaching when a tab opens;
+writing something new always takes a button.
+
+**Plain words, not statistics.** The player reads what the numbers mean, never the numbers
+first: one habit to fix, one example, one thing to try. Figures go in each finding's
+evidence list, which the page keeps behind "Show the numbers". The rules are under "How to
+write" in `app/services/llm.py`. Editing them means raising `PROMPT_VERSION`, so coaching
+is written, and billed, afresh the next time someone asks for it.
 
 *What the model is sent, and why.* Two rules shape the payload, both learned from
 getting them wrong on real data.
@@ -309,7 +316,8 @@ sidebar.
 - `POST /feedback/move` -- `{"fen": "...", "move": "g1f3", "rating": 1500}`. Explains
   one move, analyzing the position with Stockfish first if it is not already cached.
 - `GET /feedback/game/{game_id}` -- reviews one game: aggregate stats plus an
-  explanation of each of its worst 8 moments.
+  explanation of the 2 to 4 moments that teach the most. With `saved_only=true` it returns
+  only a review that already exists, and otherwise a 503 instead of a charge.
 - `GET /feedback/openings/{job_id}` -- opening families in a job with the player's
   score in each. No model call. Games are grouped by *family* rather than by the exact
   variation name: "Caro-Kann Defense: Exchange" and "Caro-Kann Defense: Advance" are
@@ -340,7 +348,7 @@ sidebar.
   them hides both.
 - `POST /feedback/report/{job_id}` -- the same report written in the background. Returns a
   `report_id` to poll at `GET /feedback/reports/{report_id}`. Asking again while it is
-  being written joins it, so it is billed once. A restart drops an unfinished report
+  being written joins it, so it is billed once. Also takes `saved_only=true`. A restart drops an unfinished report
   rather than paying for it again unasked.
 
 The report is assembled from deterministic sections computed in

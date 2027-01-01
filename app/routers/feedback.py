@@ -37,6 +37,14 @@ async def claude_key(request: Request) -> str | None:
     return await api_keys.for_user(await current_user(request))
 
 
+async def claude_key_if_asked(
+    saved_only: bool = False, api_key: str | None = Depends(claude_key)
+) -> str | None:
+    """With ?saved_only=true, the key is withheld: an answer already paid for comes back,
+    and anything else is a 503 instead of a charge."""
+    return None if saved_only else api_key
+
+
 class MoveFeedbackRequest(BaseModel):
     fen: str
     move: str
@@ -95,7 +103,7 @@ async def explain_game(
     game_id: str,
     depth: int | None = None,
     refresh: bool = False,
-    api_key: str | None = Depends(claude_key),
+    api_key: str | None = Depends(claude_key_if_asked),
 ):
     """Reviews one already-analyzed game."""
     try:
@@ -182,7 +190,7 @@ async def start_report(
     depth: int | None = None,
     refresh: bool = False,
     speed: str | None = None,
-    api_key: str | None = Depends(claude_key),
+    api_key: str | None = Depends(claude_key_if_asked),
 ):
     """Starts the report in the background, or joins it if it is already being written."""
     return {"report_id": reports.start(job_id, depth, refresh, speed, api_key)}

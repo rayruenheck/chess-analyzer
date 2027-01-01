@@ -154,6 +154,8 @@ def test_a_key_copied_to_another_user_is_useless(client, lichess, claude):
 def test_coaching_runs_on_the_callers_own_key(client, lichess, claude, seed, stub_llm):
     job_id = seed()
     url = f"/feedback/report/{job_id}"
+    # Something was written before, so callers without a key are looked up, not refused.
+    client.portal.call(llm._save_cached, "old", "report", job_id, {}, None)
     client.get(url)
     lichess_login(client)
     save(client)

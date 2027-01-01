@@ -53,6 +53,13 @@ class ReportTheme(BaseModel):
     evidence: list[str]
 
 
+class ReportWeakness(ReportTheme):
+    # One moment from the player's own games that shows the habit, with its citation.
+    example: str
+    # The rule or question to use at the board next game.
+    try_this: str
+
+
 class TimeControlAdvice(BaseModel):
     time_control: str
     games: int
@@ -113,7 +120,8 @@ class PlayerReport(BaseModel):
     claims: list[ReportClaim]
     headline: str
     strengths: list[ReportTheme]
-    weaknesses: list[ReportTheme]
+    # Most important first: the page presents the first as the thing to work on.
+    weaknesses: list[ReportWeakness]
     # Narrative sections rather than themes: these answer "what do I play" and
     # "where does my time go", which read as prose, not as a scored list. Each must
     # say plainly when the data is too thin to support a claim -- an honest blank

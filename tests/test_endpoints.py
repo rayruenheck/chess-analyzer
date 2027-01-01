@@ -7,6 +7,7 @@ support an answer, and the distinction between "no result" and "service broken".
 
 import json
 
+from app.services import llm, probes
 from tests.conftest import AFTER_E5, DEPTH, START_FEN
 
 
@@ -275,6 +276,38 @@ def test_the_report_tells_the_model_which_games_are_which(client, seed, with_api
     assert [entry["ref"] for entry in index] == ["G1", "G2"]
     # The description is what makes a bare number mean something to the model.
     assert "rival" in index[0]["game"]
+
+
+def test_looking_for_saved_coaching_never_uses_the_key(client, seed, with_api_key, stub_llm):
+    """Opening a tab only looks. Spending money takes a button."""
+    job_id = seed()
+    for kind, subject in (("game", f"{job_id}-g0"), ("report", job_id)):
+        client.portal.call(llm._save_cached, subject, kind, subject, {}, None)
+    client.get(f"/feedback/game/{job_id}-g0?saved_only=true")
+    report_id = client.post(f"/feedback/report/{job_id}?saved_only=true").json()["report_id"]
+    while client.get(f"/feedback/reports/{report_id}").json()["status"] == "running":
+        pass
+    client.get(f"/feedback/game/{job_id}-g0")
+
+    assert [(c["kind"], c["api_key"]) for c in stub_llm] == [
+        ("game", None), ("report", None), ("game", "test-key-not-real")
+    ]
+
+
+def test_looking_for_coaching_never_written_stops_before_any_work(
+    client, seed, with_api_key, stub_llm, monkeypatch
+):
+    async def too_late(*args):
+        raise AssertionError("started engine work for a request nobody made")
+
+    monkeypatch.setattr(probes, "enrich", too_late)
+    job_id = seed()
+    assert client.get(f"/feedback/game/{job_id}-g0?saved_only=true").status_code == 503
+    report_id = client.post(f"/feedback/report/{job_id}?saved_only=true").json()["report_id"]
+    while (response := client.get(f"/feedback/reports/{report_id}")).json().get("status") == "running":
+        pass
+    assert response.status_code == 503
+    assert stub_llm == []
 
 
 def test_game_numbers_survive_the_speed_filter(client, seed, with_api_key, stub_llm):
