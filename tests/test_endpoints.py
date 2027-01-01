@@ -160,7 +160,7 @@ def test_model_endpoints_return_503_without_a_key(client, seed):
     ):
         response = client.get(url)
         assert response.status_code == 503, url
-        assert "ANTHROPIC_API_KEY" in response.json()["detail"]
+        assert "add yours" in response.json()["detail"]
 
 
 def test_engine_endpoints_still_work_without_a_key(client, seed):
@@ -295,7 +295,7 @@ def test_game_numbers_survive_the_speed_filter(client, seed, with_api_key, stub_
 def test_the_report_resolves_the_citations_the_model_wrote(client, seed, with_api_key, monkeypatch):
     """A [G1#3] in the model's prose comes back as a marker plus a resolved link."""
 
-    async def cited_report(kind, subject, payload, schema, effort=None, refresh=False):
+    async def cited_report(kind, subject, payload, schema, effort=None, refresh=False, api_key=None):
         return {
             "headline": "you drop material after a long think [G1#3]",
             "strengths": [],

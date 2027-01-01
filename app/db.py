@@ -159,6 +159,15 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL
 );
 
+-- Encrypted with KEY_ENCRYPTION_SECRET, which is never stored here. The hint is the
+-- key's last four characters, to tell keys apart.
+CREATE TABLE IF NOT EXISTS user_api_keys (
+    user_id TEXT PRIMARY KEY,
+    ciphertext TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
 -- Logins that have started but not finished, each tied to one browser's cookie.
 CREATE TABLE IF NOT EXISTS pending_logins (
     token_hash TEXT PRIMARY KEY,

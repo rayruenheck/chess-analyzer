@@ -44,7 +44,12 @@ class Settings(BaseSettings):
 
     # Claude writes the coaching prose. It never evaluates positions -- Stockfish is
     # the source of truth, and the model only explains numbers it is handed.
+    # Users bring their own keys; this one is only for the accounts listed next to it,
+    # as "lichess:name,chesscom:name". With none listed it is not used at all.
     anthropic_api_key: str = ""
+    server_key_accounts: str = ""
+    # Encrypts users' saved keys. Losing or changing it means they re-enter them.
+    key_encryption_secret: str = ""
     llm_model: str = "claude-opus-5"
     # Per-move blurbs run at low effort; the multi-game report overrides to high.
     llm_effort: str = "low"

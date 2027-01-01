@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.routers.auth import current_user
-from app.services import accounts, feedback
+from app.services import accounts, api_keys, feedback
 from app.services.feedback import AnalysisIncomplete
 from app.services.jobs import LIBRARY_PREFIX, library_id
 from app.services.llm import LLMUnavailable
@@ -28,6 +28,11 @@ async def job_or_saved(job_id: str, request: Request) -> str:
     if username is None:
         raise HTTPException(status_code=404, detail="That account isn't linked.")
     return library_id(platform, username)
+
+
+async def claude_key(request: Request) -> str | None:
+    """The key the caller's coaching is billed to. None still allows cached answers."""
+    return await api_keys.for_user(await current_user(request))
 
 
 class MoveFeedbackRequest(BaseModel):
@@ -67,11 +72,13 @@ async def game_moves(game_id: str, depth: int | None = None):
 
 
 @router.post("/move")
-async def explain_move(request: MoveFeedbackRequest):
+async def explain_move(
+    request: MoveFeedbackRequest, api_key: str | None = Depends(claude_key)
+):
     """Explains one move. Analyzes the position with Stockfish first if needed."""
     try:
         return await feedback.explain_move(
-            request.fen, request.move, request.depth, request.rating, request.refresh
+            request.fen, request.move, request.depth, request.rating, request.refresh, api_key
         )
     except LLMUnavailable as exc:
         raise _unavailable(exc) from exc
@@ -82,10 +89,15 @@ async def explain_move(request: MoveFeedbackRequest):
 
 
 @router.get("/game/{game_id}")
-async def explain_game(game_id: str, depth: int | None = None, refresh: bool = False):
+async def explain_game(
+    game_id: str,
+    depth: int | None = None,
+    refresh: bool = False,
+    api_key: str | None = Depends(claude_key),
+):
     """Reviews one already-analyzed game."""
     try:
-        return await feedback.explain_game(game_id, depth, refresh)
+        return await feedback.explain_game(game_id, depth, refresh, api_key)
     except LLMUnavailable as exc:
         raise _unavailable(exc) from exc
     except AnalysisIncomplete as exc:
@@ -109,13 +121,16 @@ async def coach_opening(
     colour: str | None = None,
     depth: int | None = None,
     refresh: bool = False,
+    api_key: str | None = Depends(claude_key),
 ):
     """Coaches one opening: what it aims for, and whether the player got there.
 
     `name` is an opening family as returned by /feedback/openings/{job_id}.
     """
     try:
-        return await feedback.coach_opening(job_id, name, colour, depth, refresh)
+        return await feedback.coach_opening(
+            job_id, name, colour, depth, refresh, api_key
+        )
     except LLMUnavailable as exc:
         raise _unavailable(exc) from exc
     except AnalysisIncomplete as exc:
@@ -132,13 +147,14 @@ async def player_report(
     depth: int | None = None,
     refresh: bool = False,
     speed: str | None = None,
+    api_key: str | None = Depends(claude_key),
 ):
     """The cross-game coaching report for a finished analysis job.
 
     `speed` narrows it to one time control (bullet/blitz/rapid/classical/daily).
     """
     try:
-        return await feedback.build_report(job_id, depth, refresh, speed)
+        return await feedback.build_report(job_id, depth, refresh, speed, api_key)
     except LLMUnavailable as exc:
         raise _unavailable(exc) from exc
     except AnalysisIncomplete as exc:

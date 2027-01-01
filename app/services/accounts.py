@@ -134,7 +134,10 @@ async def sign_in_or_link(
         # all it holds, since there is no right answer for a second linked account.
         if len(await linked_accounts(owner)) > 1:
             raise AccountConflict("linked_elsewhere")
+        from app.services import api_keys
+
         writes = [
+            *await api_keys.merge_statements(owner, user_id),
             (
                 "UPDATE linked_accounts SET user_id = ?, username = ? "
                 "WHERE platform = ? AND platform_id = ?",
