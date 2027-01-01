@@ -230,10 +230,14 @@ async def run_analysis_job(job_id: str, platform: str, username: str, max_games:
             await _save_game(job_id, game, username)
 
             if game.pgn:
-                plies = _walk_plies(
-                    game.pgn,
-                    increment=game.increment_seconds or 0,
-                    initial=game.initial_seconds,
+                # A list, not the bare generator: the plies are walked twice, once
+                # to evaluate and once to save, and a generator is empty by then.
+                plies = list(
+                    _walk_plies(
+                        game.pgn,
+                        increment=game.increment_seconds or 0,
+                        initial=game.initial_seconds,
+                    )
                 )
                 # Every position in a game is independent, so they go to the
                 # engine pool together rather than one at a time. A serial loop
