@@ -67,7 +67,10 @@ def count(table):
 
 def test_logged_out_by_default(client):
     assert client.get("/auth/me").json() == {
-        "logged_in": False, "accounts": {}, "chesscom_pending": None,
+        "logged_in": False,
+        "accounts": {},
+        "claude_key": {"can_save": False, "hint": None, "has_access": False},
+        "chesscom_pending": None,
     }
 
 

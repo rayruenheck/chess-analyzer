@@ -63,9 +63,9 @@ copy .env.example .env       # macOS/Linux: cp .env.example .env
 Set `STOCKFISH_PATH` in `.env` to your Stockfish executable (on Windows,
 `winget install Stockfish.Stockfish` is the quickest way to get one).
 
-Two optional keys unlock the rest: `ANTHROPIC_API_KEY` for the coaching feedback,
-and `LICHESS_TOKEN` (any token, no scopes) for the opening explorer. The app runs
-without either. Analysis, the board, evals, and the move list all work, and the
+Two optional settings unlock the rest: `KEY_ENCRYPTION_SECRET`, so users can add their
+own Claude API key for the coaching feedback, and `LICHESS_TOKEN` (any token, no
+scopes) for the opening explorer. The app runs without either. Analysis, the board, evals, and the move list all work, and the
 affected routes say why they are unavailable.
 
 ## Run
@@ -105,6 +105,16 @@ proving the other one links it to the same user.
 
 Set `PUBLIC_URL` when hosting, so login redirects use the real address.
 
+## Claude API keys
+
+Coaching is billed to the person asking for it. Each user adds their own Claude API
+key after logging in; it is checked with a free request, encrypted with
+`KEY_ENCRYPTION_SECRET`, and never sent back to the browser. Reviews that were already
+written are shown from the cache at no cost, to anyone.
+
+To use a key of your own from `.env`, set `ANTHROPIC_API_KEY` and name the accounts
+allowed to spend it in `SERVER_KEY_ACCOUNTS`.
+
 ## Saved games and the hosted database
 
 Every analyzed game for a linked account is kept, and loads on login. Openings and
@@ -122,7 +132,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-216 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+244 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`

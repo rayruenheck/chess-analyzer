@@ -77,6 +77,8 @@ def no_hosted_db(monkeypatch):
     """Settings reads .env, which may point at the live database. Tests never may."""
     monkeypatch.setattr(settings, "turso_database_url", "")
     monkeypatch.setattr(settings, "turso_auth_token", "")
+    monkeypatch.setattr(settings, "server_key_accounts", "")
+    monkeypatch.setattr(settings, "key_encryption_secret", "")
 
 
 @pytest.fixture
@@ -103,8 +105,14 @@ def client(db_path, monkeypatch):
 
 
 @pytest.fixture
-def with_api_key(monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "test-key-not-real")
+def with_api_key():
+    """Every caller has a usable key, without logging in."""
+    from app.main import app
+    from app.routers.feedback import claude_key
+
+    app.dependency_overrides[claude_key] = lambda: "test-key-not-real"
+    yield
+    app.dependency_overrides.pop(claude_key)
 
 
 @pytest.fixture
@@ -150,7 +158,9 @@ def stub_llm(monkeypatch):
         },
     }
 
-    async def fake_generate(kind, subject, payload, schema, effort=None, refresh=False):
+    async def fake_generate(
+        kind, subject, payload, schema, effort=None, refresh=False, api_key=None
+    ):
         calls.append(
             {
                 "kind": kind,
@@ -158,6 +168,7 @@ def stub_llm(monkeypatch):
                 "payload": payload,
                 "schema": schema.__name__,
                 "effort": effort,
+                "api_key": api_key,
             }
         )
         return dict(canned[schema.__name__])

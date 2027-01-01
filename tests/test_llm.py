@@ -60,16 +60,19 @@ def fake_client(monkeypatch, response=None, error=None):
     class Client:
         messages = Messages()
 
-    monkeypatch.setattr(llm, "get_client", lambda: Client())
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(llm, "get_client", lambda api_key: Client())
     return calls
 
 
 async def test_missing_key_raises_a_named_error(monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "")
-    monkeypatch.setattr(llm, "_client", None)
+    """Even with a key in .env: that one is only for accounts it names."""
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-server")
 
-    with pytest.raises(llm.LLMUnavailable, match="ANTHROPIC_API_KEY"):
-        llm.get_client()
+    with pytest.raises(llm.LLMUnavailable, match="add yours"):
+        llm.get_client(None)
 
 
 async def test_result_is_cached_and_not_bought_twice(db, monkeypatch):

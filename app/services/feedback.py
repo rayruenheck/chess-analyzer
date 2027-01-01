@@ -538,6 +538,7 @@ async def explain_move(
     depth: int | None = None,
     rating: int | None = None,
     refresh: bool = False,
+    api_key: str | None = None,
 ) -> dict:
     """Explains a single move, analyzing the position on demand if not yet cached."""
     depth = depth or settings.stockfish_default_depth
@@ -580,6 +581,7 @@ async def explain_move(
         payload=payload,
         schema=MoveFeedback,
         refresh=refresh,
+        api_key=api_key,
     )
     return {"facts": facts, "feedback": feedback}
 
@@ -616,7 +618,12 @@ async def game_moves(game_id: str, depth: int | None = None) -> dict:
     return {"game": game, "statistics": _summarize(own), "moves": moves}
 
 
-async def explain_game(game_id: str, depth: int | None = None, refresh: bool = False) -> dict:
+async def explain_game(
+    game_id: str,
+    depth: int | None = None,
+    refresh: bool = False,
+    api_key: str | None = None,
+) -> dict:
     """Reviews one game: aggregate stats plus explanations of the worst moments."""
     depth = depth or settings.stockfish_default_depth
 
@@ -664,6 +671,7 @@ async def explain_game(game_id: str, depth: int | None = None, refresh: bool = F
         payload=payload,
         schema=GameFeedback,
         refresh=refresh,
+        api_key=api_key,
     )
     feedback, cited = index.resolve(feedback, default_game_id=game_id)
     return {
@@ -774,6 +782,7 @@ async def coach_opening(
     colour: str | None = None,
     depth: int | None = None,
     refresh: bool = False,
+    api_key: str | None = None,
 ) -> dict:
     """Coaches one opening: what it aims for, and whether the player got there.
 
@@ -869,6 +878,7 @@ async def coach_opening(
         # the player's actual moves side by side and find where they parted.
         effort="high",
         refresh=refresh,
+        api_key=api_key,
     )
     feedback, cited = index.resolve(feedback)
     return {
@@ -884,6 +894,7 @@ async def build_report(
     depth: int | None = None,
     refresh: bool = False,
     speed: str | None = None,
+    api_key: str | None = None,
 ) -> dict:
     """The player-level report: patterns across the games in a job.
 
@@ -1080,6 +1091,7 @@ async def build_report(
         # pattern across 20 games is the whole point, and it runs once per job.
         effort="high",
         refresh=refresh,
+        api_key=api_key,
     )
     feedback, cited = index.resolve(feedback)
     # Every move and number in the prose has to exist in what the model was given.

@@ -14,12 +14,12 @@ from enum import Enum
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from app.clients import lichess_oauth
 from app.clients.chesscom import chesscom_client
 from app.config import settings
-from app.services import accounts
+from app.services import accounts, api_keys
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -52,6 +52,10 @@ class Platform(str, Enum):
 
 class ChessComStart(BaseModel):
     username: str
+
+
+class ClaudeKey(BaseModel):
+    key: SecretStr
 
 
 def _base_url(request: Request) -> str:
@@ -92,6 +96,11 @@ async def me(request: Request):
     return {
         "logged_in": user_id is not None,
         "accounts": await accounts.linked_accounts(user_id) if user_id else {},
+        "claude_key": {
+            "can_save": api_keys.enabled(),
+            "hint": await api_keys.hint(user_id) if user_id else None,
+            "has_access": await api_keys.for_user(user_id) is not None,
+        },
         "chesscom_pending": (
             {"username": pending["username"], "code": pending["code"]} if pending else None
         ),
@@ -117,6 +126,32 @@ async def unlink(platform: Platform, request: Request):
     except accounts.AccountConflict as exc:
         raise HTTPException(status_code=409, detail=CONFLICTS[str(exc)]) from exc
     return {"accounts": await accounts.linked_accounts(user_id)}
+
+
+@router.put("/claude-key")
+async def save_claude_key(body: ClaudeKey, request: Request):
+    """Checks a key with Claude, then stores it encrypted. It is never sent back."""
+    user_id = await current_user(request)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Log in first.")
+    try:
+        await api_keys.save(user_id, body.key.get_secret_value())
+    except api_keys.KeyRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except api_keys.CheckUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except api_keys.KeysDisabled as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"hint": await api_keys.hint(user_id)}
+
+
+@router.delete("/claude-key")
+async def delete_claude_key(request: Request):
+    user_id = await current_user(request)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Log in first.")
+    await api_keys.delete(user_id)
+    return {"hint": None}
 
 
 @router.get("/lichess/start")

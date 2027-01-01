@@ -20,29 +20,38 @@ from pydantic import BaseModel, ValidationError
 from app.config import settings
 from app.db import get_db
 
-_client: anthropic.AsyncAnthropic | None = None
-
 
 class LLMUnavailable(RuntimeError):
-    """Raised when no API key is configured, so routers can return a clear 503."""
+    """There is no usable API key, so routers can return a clear 503."""
 
 
-def get_client() -> anthropic.AsyncAnthropic:
-    global _client
-    if not settings.anthropic_api_key:
-        raise LLMUnavailable(
-            "ANTHROPIC_API_KEY is not set. Add it to .env to enable coaching feedback."
+def get_client(api_key: str | None) -> anthropic.AsyncAnthropic:
+    """A client for one request. Never shared, so one user's key cannot serve another."""
+    if not api_key:
+        raise LLMUnavailable("Coaching needs a Claude API key. Log in and add yours to your account.")
+    return anthropic.AsyncAnthropic(api_key=api_key)
+
+
+def _explain(exc: anthropic.APIError) -> RuntimeError:
+    """Turns an API failure into something the person whose key it is can act on."""
+    if isinstance(exc, anthropic.AuthenticationError):
+        return LLMUnavailable(
+            "Claude no longer accepts your API key. Replace it in your account."
         )
-    if _client is None:
-        _client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _client
-
-
-async def close() -> None:
-    global _client
-    if _client is not None:
-        await _client.close()
-        _client = None
+    status = getattr(exc, "status_code", None)
+    # An empty balance has arrived both as a billing error and as a plain 400.
+    if status == 402 or (status == 400 and "credit balance" in str(exc).lower()):
+        return LLMUnavailable(
+            "Your Claude API account is out of credit. Add some under Billing in the "
+            "Claude Console, then try again."
+        )
+    if isinstance(exc, (anthropic.PermissionDeniedError, anthropic.NotFoundError)):
+        return LLMUnavailable(f"Your API key can't use the coaching model ({settings.llm_model}).")
+    if isinstance(exc, anthropic.RateLimitError):
+        return RuntimeError("Your Claude API key hit its usage limit. Wait a little, then try again.")
+    if status is not None and status < 500:
+        return RuntimeError(f"Claude rejected the request: {exc}")
+    return RuntimeError("Claude isn't responding right now. Try again soon.")
 
 
 # Bump when SYSTEM_PROMPT changes so stale cached feedback is not served under a
@@ -479,6 +488,7 @@ async def generate(
     schema: type[BaseModel],
     effort: str | None = None,
     refresh: bool = False,
+    api_key: str | None = None,
 ) -> dict:
     """Runs one structured coaching request, or returns the cached result.
 
@@ -492,7 +502,7 @@ async def generate(
         if cached is not None:
             return cached
 
-    client = get_client()
+    client = get_client(api_key)
     request = {
         "model": settings.llm_model,
         "max_tokens": settings.llm_max_tokens,
@@ -530,6 +540,10 @@ async def generate(
             f"{settings.llm_max_tokens}-token limit. Raise LLM_MAX_TOKENS in .env "
             f"(thinking tokens share this budget) and retry. Underlying error: {exc}"
         ) from exc
+    except anthropic.APIError as exc:
+        raise _explain(exc) from exc
+    finally:
+        await client.close()
 
     if response.stop_reason == "refusal":
         raise RuntimeError("The model declined to answer this request.")
