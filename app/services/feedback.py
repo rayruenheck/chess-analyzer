@@ -648,6 +648,8 @@ async def explain_game(
             f"Game {game_id} is still being analyzed. Wait for it to finish."
         )
 
+    await llm.require_key_or_answer("game", game_id, api_key)
+
     plies = await _load_plies(game_id, depth)
     if not plies:
         raise LookupError(f"Game {game_id} has no analyzed positions at depth {depth}.")
@@ -664,8 +666,9 @@ async def explain_game(
 
     payload = {
         "task": (
-            "Review this game for the player. Summarize how the game went, explain each "
-            "critical moment, and end with one takeaway they can act on. This is a "
+            "Review this game for the player. Tell the story of the game, explain the few "
+            "critical moments that teach the most, and end with one takeaway they can "
+            "act on. This is a "
             "single game, so cite positions with the bare [#ply] form."
         ),
         "player": {
@@ -932,6 +935,8 @@ async def build_report(
             "running it now would bill a full-effort request for an answer built on "
             "partial data."
         )
+    subject = f"{job_id}:{speed}" if speed else job_id
+    await llm.require_key_or_answer("report", subject, api_key)
 
     all_games = await list_games(job_id)
     # Numbered over every game in the job, before the speed filter, so a filtered
@@ -1099,7 +1104,7 @@ async def build_report(
     payload["using_facts"] = facts.summary(payload["facts"])
     feedback = await llm.generate(
         kind="report",
-        subject=f"{job_id}:{speed}" if speed else job_id,
+        subject=subject,
         payload=payload,
         schema=PlayerReport,
         # The report is the one call worth spending real reasoning on: finding a
