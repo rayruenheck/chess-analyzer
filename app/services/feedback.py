@@ -494,8 +494,12 @@ async def find_book_exit(game: dict, plies: list[dict]) -> dict | None:
         try:
             stats = await explorer.get_lichess_stats(ply["fen_before"], rating, [speed])
         except Exception as exc:
-            logger.warning("Opening explorer lookup failed: %s: %s", type(exc).__name__, exc)
             response = getattr(exc, "response", None)
+            # The type and status only: the text of a bad-header error quotes the token.
+            logger.warning(
+                "Opening explorer lookup failed: %s, status %s",
+                type(exc).__name__, getattr(response, "status_code", None),
+            )
             if response is not None and response.status_code == 401:
                 raise ExplorerUnavailable(
                     "Opening theory comparison is off: this server needs a valid Lichess "
