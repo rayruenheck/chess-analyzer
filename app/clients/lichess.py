@@ -50,6 +50,17 @@ class LichessClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def get_puzzles(self, theme: str, count: int, difficulty: str) -> list[dict]:
+        request = self._client.build_request(
+            "GET", f"/api/puzzle/batch/{theme}", params={"nb": count, "difficulty": difficulty}
+        )
+        # Asked anonymously: with the token, Lichess would pitch the puzzles at the
+        # rating of the token's owner rather than the player's.
+        request.headers.pop("Authorization", None)
+        resp = await self._client.send(request)
+        resp.raise_for_status()
+        return resp.json()["puzzles"]
+
     async def close(self) -> None:
         await self._client.aclose()
 

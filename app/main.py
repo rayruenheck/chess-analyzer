@@ -12,7 +12,7 @@ from app.clients.lichess_explorer import lichess_explorer_client
 from app.clients.lichess_tablebase import lichess_tablebase_client
 from app.config import settings
 from app.db import close_db, init_db
-from app.routers import analysis, auth, chesscom, explorer, feedback, games, jobs, lichess
+from app.routers import analysis, auth, chesscom, explorer, feedback, games, jobs, lichess, puzzles
 from app.services import reports
 from app.services.analysis_queue import analysis_queue
 from app.services.stockfish import stockfish_engine
@@ -66,6 +66,7 @@ def local_only() -> None:
 app.include_router(auth.router)
 app.include_router(jobs.router)
 app.include_router(feedback.router)
+app.include_router(puzzles.router)
 for raw in (lichess, chesscom, explorer, games, analysis):
     app.include_router(raw.router, dependencies=[Depends(local_only)])
 
