@@ -4,7 +4,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # Stripped because a host's variables form keeps the line break that comes along
+    # with a pasted token, and a header with one in it cannot be sent.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", str_strip_whitespace=True
+    )
 
     stockfish_path: str = "stockfish"
     stockfish_default_depth: int = 18

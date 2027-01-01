@@ -1,9 +1,11 @@
 """What changes when the app is open to strangers instead of on its owner's computer."""
 
+import httpx
 import pytest
 
-from app.config import settings
+from app.config import Settings, settings
 from app.main import check_hosting
+from app.services import feedback
 from tests.conftest import START_FEN
 
 
@@ -83,3 +85,22 @@ def test_no_engine_time_for_a_move_nobody_can_pay_to_explain(client):
     assert "Claude API key" in response.json()["detail"]
     deep = client.post("/feedback/move", json={"fen": START_FEN, "move": "e2e4", "depth": 60})
     assert deep.status_code == 422
+
+
+def test_a_line_break_pasted_with_a_token_is_dropped(monkeypatch):
+    monkeypatch.setenv("LICHESS_TOKEN", "lip_test\n")
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", " turso-test\r\n")
+    fresh = Settings(_env_file=None)
+    assert (fresh.lichess_token, fresh.turso_auth_token) == ("lip_test", "turso-test")
+
+
+async def test_a_failed_explorer_lookup_never_logs_the_token(monkeypatch, caplog):
+    async def unsendable(*args):
+        raise httpx.LocalProtocolError("Illegal header value b'Bearer lip_secret'")
+
+    monkeypatch.setattr(feedback.explorer, "get_lichess_stats", unsendable)
+    ply = {"ply": 1, "mover": "white", "fen_before": START_FEN}
+    with pytest.raises(feedback.ExplorerUnavailable):
+        await feedback.find_book_exit({"speed": "rapid", "user_color": "white"}, [ply])
+    assert "LocalProtocolError" in caplog.text
+    assert "lip_secret" not in caplog.text
