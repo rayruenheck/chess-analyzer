@@ -24,6 +24,10 @@ import re
 # rather than becoming a broken link.
 CITATION_RE = re.compile(r"\[\s*(?:G(\d+))?\s*(?:#\s*(\d+))?\s*\]")
 
+# The model also writes references without brackets: `G3#47` in a list of moments, or
+# "in G3 you..." mid-sentence. Only games that exist are touched.
+BARE_REFERENCE_RE = re.compile(r"(?<![\w\[/])G(\d+)(?:#(\d+))?(?![\w#\]])")
+
 # Cleans up after a dropped citation: the space that preceded it is left stranded,
 # sometimes in front of the sentence's full stop.
 _SPACE_BEFORE_PUNCTUATION = re.compile(r" +(?=[.,;:!?)])")
@@ -196,15 +200,25 @@ class GameIndex:
             # Unresolvable: drop the brackets so the sentence still reads.
             return f"Game {number}" if number else ""
 
+        def replace_bare(match: re.Match) -> str:
+            number, ply = int(match.group(1)), match.group(2)
+            identifier = cite(number, int(ply) if ply else None) if number else None
+            return f"[[{identifier}]]" if identifier else match.group(0)
+
         def walk(value):
             if isinstance(value, str):
                 rewritten = CITATION_RE.sub(replace, value)
+                rewritten = BARE_REFERENCE_RE.sub(replace_bare, rewritten)
                 if rewritten == value:
                     return value
                 rewritten = _SPACE_BEFORE_PUNCTUATION.sub("", rewritten)
                 return _REPEATED_SPACE.sub(" ", rewritten).strip()
             if isinstance(value, dict):
-                return {key: walk(item) for key, item in value.items()}
+                # game_ref is a lookup key for the page, not prose.
+                return {
+                    key: item if key == "game_ref" else walk(item)
+                    for key, item in value.items()
+                }
             if isinstance(value, list):
                 return [walk(item) for item in value]
             return value

@@ -130,3 +130,16 @@ def test_the_index_describes_a_game_without_naming_its_id(index):
 def test_prose_without_citations_is_left_exactly_as_written(index):
     original = {"a": "  spacing   we did not touch.  "}
     assert index.resolve(original)[0] == original
+
+
+def test_references_without_brackets_are_linked_too(index):
+    """The model lists moments as bare "G1#47" and writes "in G1 you..." mid-sentence."""
+    text, cited = index.resolve({"moments": ["G1#47"], "detail": "In G1 you took on h7."})
+    assert text["moments"] == ["[[c0]]"]
+    assert text["detail"] == "In [[c1]] you took on h7."
+    assert cited[0]["ply"] == 47 and cited[1]["ply"] is None
+
+
+def test_bare_references_leave_everything_else_alone(index):
+    original = {"a": "G99 is not a game, nor is PG1 or G1x.", "game_ref": "G1"}
+    assert index.resolve(original)[0] == original

@@ -132,7 +132,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-249 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+252 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
