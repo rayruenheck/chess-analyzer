@@ -495,9 +495,9 @@ const MARKS = { blunder: "??", mistake: "?", inaccuracy: "?!" };
 
 const state = {
   jobId: null, gameId: null, game: null, moves: [], ply: 0, tab: "move",
-  cache: {}, games: [], flipped: false, cites: {}, facts: {}, reviewing: null, rating: null, showArrow: true,
+  games: [], flipped: false, cites: {}, facts: {}, reviewing: null, rating: null, showArrow: true,
   running: false, queued: false, notice: "", reportRun: null,
-  done: false, speeds: [], speed: "", written: {},
+  done: false, speeds: [], speed: "", asking: {}, reportAsked: {}, opening: null,
   // Moves being tried out from state.ply, one server answer per move. Null in the game itself.
   line: null, picked: null,
   // The set of puzzles being solved, which takes over the board. Null otherwise.
@@ -513,6 +513,68 @@ async function api(path, options) {
     throw Object.assign(new Error(detail), { status: res.status, jobId: data.detail?.job_id, answered: !!data.detail });
   }
   return data;
+}
+
+/* ---- saved copies -------------------------------------------------------
+   The database is the source of truth. This keeps what this tab has already loaded, so
+   that going back to it, or refreshing, doesn't load it again. The list of games is
+   always fetched, and copies that depend on it carry gamesStamp() in their key. */
+const COPY = "copy:", COPIES_FOR = "copies-for";
+const store = (() => {
+  try { return window.sessionStorage; } catch {
+    // Blocked by the browser's settings, so copies only last until a refresh.
+    return Object.create({
+      getItem(key) { return this[key] ?? null; },
+      setItem(key, text) { this[key] = text; },
+      removeItem(key) { delete this[key]; },
+    });
+  }
+})();
+const copyKeys = () => Object.keys(store).filter(key => key.startsWith(COPY));
+const gamesStamp = () => {
+  const ready = state.games.filter(g => g.analyzed);
+  return `${ready.length}:${ready[0]?.game_id}`;
+};
+
+function savedCopy(key) {
+  const text = store.getItem(COPY + key);
+  return text ? JSON.parse(text.slice(text.indexOf("|") + 1)) : undefined;
+}
+
+/* When the browser's space for the tab runs out, the oldest copies make room. */
+function keepCopy(key, value) {
+  const text = `${Date.now()}|${JSON.stringify(value)}`;
+  for (;;) {
+    try { return store.setItem(COPY + key, text); } catch {
+      const [oldest] = copyKeys().sort((a, b) => parseInt(store.getItem(a)) - parseInt(store.getItem(b)));
+      if (!oldest) return;
+      store.removeItem(oldest);
+    }
+  }
+}
+
+/* Copies belong to one login and one version of the app, and go when either changes. */
+function claimCopies(accounts) {
+  const owner = JSON.stringify([document.lastModified, accounts]);
+  if (store.getItem(COPIES_FOR) === owner) return;
+  copyKeys().forEach(key => store.removeItem(key));
+  store.setItem(COPIES_FOR, owner);
+}
+
+/* The saved copy, or else the server's answer, which becomes the copy. */
+async function remember(key, ask) {
+  const copy = savedCopy(key);
+  if (copy) return copy;
+  const owner = store.getItem(COPIES_FOR);
+  const answer = await ask();
+  // Not if the login changed while this was loading.
+  if (answer && owner === store.getItem(COPIES_FOR)) keepCopy(key, answer);
+  return answer;
+}
+
+/* Joins a request that is still running, so leaving and coming back doesn't ask twice. */
+function once(key, ask) {
+  return state.asking[key] ??= remember(key, ask).finally(() => { delete state.asking[key]; });
 }
 
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
@@ -998,7 +1060,8 @@ function fetchPuzzles(theme) {
 }
 
 async function startPuzzles({ theme, name }) {
-  const items = await fetchPuzzles(theme);
+  const unsolved = savedCopy(puzzleKey(theme));
+  const items = unsolved?.length ? unsolved : await fetchPuzzles(theme);
   state.line = null;
   state.puzzle = { theme, name, items, at: 0, wasFlipped: state.puzzle ? state.puzzle.wasFlipped : state.flipped };
   selectTab("move");
@@ -1006,7 +1069,13 @@ async function startPuzzles({ theme, name }) {
   showBoard();
 }
 
+/* Keeps the puzzles from `at` on, so that starting again carries on from there. */
+function keepPuzzles(at) {
+  keepCopy(puzzleKey(state.puzzle.theme), state.puzzle.items.slice(at));
+}
+
 function showPuzzle() {
+  keepPuzzles(state.puzzle.at);
   Object.assign(state.puzzle, { index: 0, mate: null, done: false, busy: false, message: "" });
   state.flipped = solverColour() === "Black";
   renderSeats();
@@ -1057,6 +1126,7 @@ async function tryPuzzleMove(uci) {
     run.done = true;
     run.message = "Solved!";
     localStorage.setItem(puzzleKey(run.theme), puzzlesSolved(run.theme) + 1);
+    keepPuzzles(run.at + 1);
     return redraw();
   }
   run.busy = true;
@@ -1241,7 +1311,8 @@ function renderMoveTab() {
   }
   if (state.ply === 0) { body.innerHTML = gameStartHtml(); return; }
   const m = state.moves[state.ply - 1];
-  const cached = state.cache[m.fen_before_key];
+  const copyKey = `move:${m.fen_before_key}:${m.played_uci}`;
+  const cached = savedCopy(copyKey);
   const next = ownSlips().find(({ ply }) => ply > state.ply);
   const nav = `<p class="note">To try a move of your own, click a piece and then a square.</p>
     <div class="actions">
@@ -1273,12 +1344,11 @@ function renderMoveTab() {
     const btn = $("explainBtn");
     btn.disabled = true; btn.innerHTML = busy("Thinking…");
     try {
-      const res = await api("/feedback/move", {
+      await once(copyKey, async () => (await api("/feedback/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fen: m.fen_before_key, move: m.played_uci, rating: state.rating }),
-      });
-      state.cache[m.fen_before_key] = res.feedback;
+      })).feedback);
       if (state.tab === "move" && state.moves[state.ply - 1] === m) renderMoveTab();
     } catch (e) {
       btn.disabled = false; btn.textContent = "Explain this move";
@@ -1533,23 +1603,17 @@ function betterHtml(gameId, moment) {
   return moveLink(gameId, moment.ply - 1, best, "Show this on the board") + text.slice(esc(best).length);
 }
 
-/* Coaching asked for on this page, kept so that leaving a tab and coming back neither
-   asks nor pays twice. A failure is forgotten, so it can be retried. */
-function once(key, ask) {
-  state.written[key] ??= ask().catch(e => { delete state.written[key]; throw e; });
-  return state.written[key];
-}
-
 async function loadGameReview(ask) {
   const id = state.gameId;
   if (!id) return renderTab('<p class="muted">Click a game in the list first. Then the coach can explain it here.</p>');
   const here = () => state.tab === "game" && state.gameId === id;
   const key = `game:${id}`;
-  const asked = ask || key in state.written;
+  const asked = ask || key in state.asking;
   renderTab(`<p class="muted">${busy(asked ? "Reading your game… This can take a minute." : "Looking for a saved review…")}</p>`);
   let d;
   try {
-    d = await (asked ? once(key, () => api(`/feedback/game/${id}`)) : api(`/feedback/game/${id}?saved_only=true`));
+    d = await (asked ? once(key, () => api(`/feedback/game/${id}`))
+      : remember(key, () => api(`/feedback/game/${id}?saved_only=true`)));
   } catch (e) {
     if (!here()) return;
     if (asked || e.status !== 503) return renderTab(errorHtml(e));
@@ -1585,7 +1649,7 @@ async function loadOpenings() {
   if (!state.jobId) return renderTab('<p class="muted">Analyze some games first. Your openings will be listed here.</p>');
   renderTab(`<p class="muted">${busy("Loading openings…")}</p>`);
   try {
-    const list = await api(`/feedback/openings/${state.jobId}`);
+    const list = await once(`openings:${state.jobId}:${gamesStamp()}`, () => api(`/feedback/openings/${state.jobId}`));
     if (state.tab !== "openings") return;
     if (!list.length) return renderTab('<span class="muted">No openings identified yet.</span>');
     renderTab(`<p>How you start your games. Pick one to learn its plan and where your games left it.</p>
@@ -1608,7 +1672,7 @@ async function coachOpening(o, btn) {
   btn.disabled = true; btn.innerHTML = busy("Thinking…");
   try {
     const q = `name=${encodeURIComponent(o.opening)}&colour=${encodeURIComponent(o.colour)}`;
-    const d = await once(`opening:${state.jobId}:${q}`, () => api(`/feedback/opening/${state.jobId}?${q}`));
+    const d = await once(`opening:${state.jobId}:${gamesStamp()}:${q}`, () => api(`/feedback/opening/${state.jobId}?${q}`));
     if (state.tab !== "openings") return;
     setCites(d.citations);
     state.reviewing = null;
@@ -1684,18 +1748,19 @@ async function loadReport(ask) {
   if (!state.jobId) return renderTab('<p class="muted">Analyze some games first. Then the coach can look for patterns in them.</p>');
   // Patterns need whole games; a report on half of them would cost the same.
   if (!state.done) return renderTab('<p class="muted">Your coach can start as soon as all the games are analyzed. This page will update by itself.</p>');
-  const key = `report:${state.jobId}:${state.speed}:${state.games.length}`;
-  const asked = ask || state.written[key];
+  const key = `report:${state.jobId}:${state.speed}:${gamesStamp()}`;
+  const asked = ask || state.reportAsked[key];
+  state.reportRun = null;
   renderReportTab(asked
     ? `<p class="muted">${busy("Reading your games…")}</p>
        <p class="muted">A new report takes a minute or two. You can leave and come back; it keeps going.</p>`
     : `<p class="muted">${busy("Looking for a saved report…")}</p>`);
-  if (ask) state.written[key] = true;
+  if (ask) state.reportAsked[key] = true;
   let d;
   try {
-    d = await waitForReport(state.speed, !asked);
+    d = await remember(key, () => waitForReport(state.speed, !asked));
   } catch (e) {
-    delete state.written[key];
+    delete state.reportAsked[key];
     if (state.tab !== "report") return;
     if (asked || e.status !== 503) {
       return renderReportTab(`${errorHtml(e)}<p class="muted">Nothing was saved, so it's safe to try again.</p>`);
@@ -1709,6 +1774,7 @@ async function loadReport(ask) {
     return;
   }
   if (!d) return;
+  delete state.reportAsked[key];
   setCites(d.citations, d.facts);
   state.reviewing = null;
   const f = d.feedback;
@@ -1790,9 +1856,12 @@ function showGames(games) {
 
 async function openGame(gameId, ply) {
   const changed = state.gameId !== gameId;
+  state.opening = gameId;
   if (changed) {
     try {
-      const d = await api(`/feedback/game/${gameId}/moves`);
+      const d = await once(`moves:${gameId}`, () => api(`/feedback/game/${gameId}/moves`));
+      // A game picked later can arrive first.
+      if (state.opening !== gameId) return;
       state.gameId = gameId;
       state.game = d.game;
       // The move endpoint needs the position before the move; derive it from the
@@ -1919,6 +1988,7 @@ let account = { logged_in: false, accounts: {}, chesscom_pending: null };
 
 async function refreshAccount() {
   account = await api("/auth/me");
+  claimCopies(account.accounts);
   const names = Object.values(account.accounts);
   $("accountBtn").textContent = account.logged_in ? names[0] : "Log in";
   $("accountBtn").title = account.logged_in ? "Your linked accounts" : "";
