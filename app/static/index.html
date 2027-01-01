@@ -81,6 +81,11 @@
     main { grid-template-columns: 1fr; }
     .col-analysis { grid-column: auto; }
     body > header { position: static; }
+    .panel #gameList { max-height: 42vh; }
+    /* Short, so what the coach says is in view under the board. */
+    .panel #moveList { max-height: 84px; }
+    /* With nothing loaded yet, the instructions come before an empty board. */
+    body.fresh .col-analysis { order: -1; }
   }
 
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -151,8 +156,8 @@
 
   .boardwrap { display: grid; grid-template-columns: 13px 1fr; gap: 9px; padding: 10px 12px; }
   /* Vertical eval bar beside the board, the way every analysis board shows it.
-     Purely a meter -- the number lives in the nav row below, where there is room
-     to set it at a legible size instead of squeezing it into 13px of gutter. */
+     Purely a meter -- the caption under the board says in words who is ahead,
+     with the engine's number in its tooltip. */
   #evalWrap {
     position: relative; background: #0c0c0f; border-radius: 4px; overflow: hidden;
     display: flex; flex-direction: column; justify-content: flex-end;
@@ -162,10 +167,6 @@
      Black's side of the bar, at Black's magnitude. */
   #evalWrap.flip { justify-content: flex-start; }
   #evalBar { background: #e9e9ec; height: 50%; transition: height .18s; }
-  #evalNum {
-    font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12.5px;
-    background: var(--raised); border-radius: 5px; padding: 4px 8px; min-width: 48px; text-align: center;
-  }
 
   /* Rows are pinned to 1fr as well as columns. Without an explicit row track the
      grid sizes each row to its tallest child, so a rank holding pieces grows and
@@ -336,6 +337,8 @@
   details.more { border: 0; margin-top: 4px; }
   details.more summary { padding: 2px 0; color: var(--accent); font-size: 12.5px; letter-spacing: 0; }
   details.more summary:hover { color: var(--ink); }
+  details.section > :not(summary) { color: var(--ink-2); }
+  details.section summary { font-size: 13px; color: var(--ink); letter-spacing: 0; }
   details.more ul { color: var(--dim); font-size: 12px; }
   .hotspot { color: var(--ink-2); margin: 10px 0 0; }
   .note { color: var(--dim); font-size: 12.5px; margin-top: 12px; }
@@ -355,54 +358,96 @@
   .ext { color: var(--dim); font-size: 12px; text-decoration: none; }
   .ext:hover { color: var(--accent); }
 
+  /* ---- guidance --------------------------------------------------------- */
+  .steps { margin: 0 0 14px; padding-left: 20px; color: var(--ink-2); }
+  .steps li { margin-bottom: 8px; }
+  .steps b { color: var(--ink); }
+  .card.focus { background: #262b3d; border-left: 3px solid var(--accent); }
+  .card.focus h4 { font-size: 16px; line-height: 1.35; }
+  .try { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+  .try b { color: var(--accent); }
+  .slip { display: flex; gap: 8px; width: 100%; text-align: left; margin-bottom: 6px; }
+  .slip span:last-child { margin-left: auto; color: var(--ink-2); }
+  #boardCaption { color: var(--ink-2); font-size: 12.5px; padding: 0 12px 10px; margin: 0; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #helpDialog dt { font-weight: 600; margin-top: 9px; }
+  #helpDialog dd { margin: 0; color: var(--ink-2); }
+  #helpDialog h3 { font-size: 13px; margin: 18px 0 4px; }
+
   /* ---- account ---------------------------------------------------------- */
-  #accountDialog {
+  dialog {
     width: min(440px, calc(100vw - 32px)); padding: 0 20px 20px; color: var(--ink);
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   }
-  #accountDialog::backdrop { background: rgba(0, 0, 0, .6); }
-  #accountDialog header {
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  dialog header {
     position: sticky; top: 0; z-index: 1; padding: 14px 0 10px; border: 0; background: var(--panel);
     display: flex; align-items: center; justify-content: space-between;
   }
-  #accountDialog header button { width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1; }
-  #accountDialog h2 { font-size: 16px; }
-  #accountDialog p { margin: 8px 0; color: var(--ink-2); }
-  #accountDialog .acct { padding: 14px 0; border-top: 1px solid var(--line); }
-  #accountDialog .acct:first-of-type { margin-top: 14px; }
-  #accountDialog .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-  #accountDialog .row input { flex: 1; min-width: 0; }
-  #accountDialog .code { flex: 1; font: 600 16px ui-monospace, Consolas, monospace; user-select: all; }
-  #accountDialog ol { margin: 8px 0; padding-left: 20px; color: var(--ink-2); }
-  #accountDialog a { color: var(--accent); }
+  dialog header button { width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1; }
+  dialog h2 { font-size: 16px; }
+  dialog p { margin: 8px 0; color: var(--ink-2); }
+  dialog .acct { padding: 14px 0; border-top: 1px solid var(--line); }
+  dialog .acct:first-of-type { margin-top: 14px; }
+  dialog .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  dialog .row input { flex: 1; min-width: 0; }
+  dialog .code { flex: 1; font: 600 16px ui-monospace, Consolas, monospace; user-select: all; }
+  dialog ol { margin: 8px 0; padding-left: 20px; color: var(--ink-2); }
+  dialog a { color: var(--accent); }
 </style>
 </head>
-<body>
+<body class="fresh">
 
 <header>
   <h1 class="brand">Chess <span>Analyzer</span></h1>
-  <select id="platform">
+  <select id="platform" aria-label="Chess site">
     <option value="chesscom">Chess.com</option>
     <option value="lichess">Lichess</option>
   </select>
-  <input id="username" placeholder="username" autocomplete="off">
-  <input id="maxGames" type="number" value="10" min="1" max="100" title="games to analyze">
+  <input id="username" placeholder="Chess username" aria-label="Chess username" autocomplete="off">
+  <label>Last <input id="maxGames" type="number" value="10" min="1" max="100"> games</label>
   <button class="primary" id="analyze">Analyze</button>
   <span class="spacer"></span>
-  <select id="speedFilter" hidden title="limit the report to one time control">
-    <option value="">All time controls</option>
-  </select>
-  <button id="reportBtn" disabled>Coaching report</button>
   <span id="status"></span>
+  <button id="helpBtn">Help</button>
   <button id="accountBtn">Log in</button>
 </header>
 <dialog id="accountDialog" aria-labelledby="accountTitle"></dialog>
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <header><h2 id="helpTitle">How this works</h2>
+    <button data-close-help aria-label="Close" title="Close">×</button></header>
+  <ol class="steps">
+    <li><b>Analyze.</b> Pick Chess.com or Lichess, type a username, and press Analyze. A computer
+      checks every move, which takes up to a minute or so per game.</li>
+    <li><b>Look at one game.</b> Click it in the list. You'll see which moves hurt you most.</li>
+    <li><b>Ask the coach.</b> Get one move, a whole game or an opening explained, or open
+      <b>My coach</b> to find the habit behind your losses.</li>
+  </ol>
+  <h3>On the board</h3>
+  <dl>
+    <dt>Black and white bar</dt><dd>Who is ahead. More white means White is doing better.</dd>
+    <dt>Green arrow</dt><dd>The computer's best move from the position you're looking at.</dd>
+    <dt><span class="sev-blunder">??</span> Blunder</dt><dd>A big mistake that can change who wins.</dd>
+    <dt><span class="sev-mistake">?</span> Mistake</dt><dd>It clearly made your position worse.</dd>
+    <dt><span class="sev-inaccuracy">?!</span> Inaccuracy</dt><dd>A small slip. There was something better.</dd>
+  </dl>
+  <h3>Reading moves</h3>
+  <p>K, Q, R, B and N are the king, queen, rook, bishop and knight. No letter means a pawn.
+    <code>x</code> is a capture, <code>+</code> is check, <code>#</code> is checkmate, and
+    <code>O-O</code> is castling. So <code>Nxe5</code> means a knight captured on e5.</p>
+  <h3>Shortcuts</h3>
+  <p>← and → step through the moves. Home and End jump to the start and finish.</p>
+  <h3>What it costs</h3>
+  <p>Analysis and the board are free. Written coaching needs a Claude API key, which you add
+    after logging in. Nothing is charged until you press a button that asks for coaching, and
+    coaching you've already had is saved.</p>
+</dialog>
 <div id="progress"><div id="progressBar"></div></div>
 
 <main>
   <section class="panel">
     <div class="phead"><h2>Games</h2><span class="count" id="gameCount"></span></div>
-    <div class="scroll" id="gameList"><div style="padding:14px" class="muted">Run an analysis to begin.</div></div>
+    <div class="scroll" id="gameList"><div style="padding:14px" class="muted">Your games will be listed here.</div></div>
   </section>
 
   <section class="panel">
@@ -416,26 +461,26 @@
     </div>
     <div class="seat bottom" id="seatBottom"></div>
     <div class="nav">
-      <button id="first" title="Start">&laquo;</button>
+      <button id="first" title="Start of the game">&laquo;</button>
       <button id="prev" title="Previous (←)">&lsaquo;</button>
       <button id="next" title="Next (→)">&rsaquo;</button>
-      <button id="last" title="End">&raquo;</button>
+      <button id="last" title="End of the game">&raquo;</button>
       <button id="flip" class="icon-btn" title="Flip board">⇅</button>
-      <button id="arrowToggle" class="icon-btn" title="Show the engine's move for this position">➔</button>
-      <span id="evalNum">0.0</span>
-      <span id="plyLabel">--</span>
+      <button id="arrowToggle" class="icon-btn" title="Show or hide the best move">➔</button>
+      <span id="plyLabel"></span>
     </div>
+    <p id="boardCaption"></p>
     <div class="scroll" id="moveList"></div>
   </section>
 
   <section class="panel col-analysis">
     <div class="tabs">
-      <button data-tab="move" class="active">This move</button>
-      <button data-tab="game">Game review</button>
+      <button data-tab="move" class="active">Moves</button>
+      <button data-tab="game">This game</button>
       <button data-tab="openings">Openings</button>
-      <button data-tab="report">Report</button>
+      <button data-tab="report">My coach</button>
     </div>
-    <div class="scroll" id="tabBody"><span class="muted">Pick a game, then step to a move.</span></div>
+    <div class="scroll" id="tabBody"></div>
   </section>
 </main>
 
@@ -448,6 +493,7 @@ const state = {
   jobId: null, gameId: null, game: null, moves: [], ply: 0, tab: "move",
   cache: {}, games: [], flipped: false, cites: {}, facts: {}, reviewing: null, rating: null, showArrow: true,
   running: false, queued: false, notice: "", reportRun: null,
+  done: false, speeds: [], speed: "", written: {},
 };
 const $ = id => document.getElementById(id);
 
@@ -456,7 +502,7 @@ async function api(path, options) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = typeof data.detail === "string" ? data.detail : data.detail?.message || res.statusText;
-    throw Object.assign(new Error(detail), { status: res.status, jobId: data.detail?.job_id });
+    throw Object.assign(new Error(detail), { status: res.status, jobId: data.detail?.job_id, answered: !!data.detail });
   }
   return data;
 }
@@ -479,11 +525,12 @@ function setHtml(el, html) {
 const pause = ms => new Promise(next => setTimeout(next, ms));
 
 /* For polling work that carries on without us: rides out about a minute of a dropped
-   connection or a restarting server before giving up. */
+   connection or a restarting server before giving up. An error the app itself worded is
+   its answer, whatever the status, and is not retried. */
 async function patiently(ask, onTrouble) {
   for (let misses = 1; ; misses++) {
     try { return await ask(); } catch (e) {
-      if ((e.status && e.status < 502) || misses >= 20) throw e;
+      if (e.answered || (e.status && e.status < 502) || misses >= 20) throw e;
       onTrouble?.();
       await pause(3000);
     }
@@ -575,10 +622,12 @@ function clipped(text, evidence) {
     (more ? `<details class="more"><summary>${rest ? "Read more" : "Show the numbers"}</summary>${more}</details>` : "");
 }
 
-const UNITS = { pct: "%", ratio: "×", cp: " centipawns", s: "s", seconds: "s" };
+const UNITS = { pct: "%", ratio: "× as often as usual", s: " seconds", seconds: " seconds" };
+const inPawns = cp => (cp / 100).toFixed(2);
 function factText(f) {
-  const statement = f.statement[0].toUpperCase() + f.statement.slice(1);
-  return `${statement}: ${f.value}${UNITS[f.unit] ?? ""}`;
+  const statement = f.statement[0].toUpperCase() + f.statement.slice(1)
+    .replace("verage centipawn loss", "verage loss per move").replace(/, verdict .*/, "");
+  return `${statement}: ${f.unit === "cp" ? `${inPawns(f.value)} pawns` : `${f.value}${UNITS[f.unit] ?? ""}`}`;
 }
 
 document.addEventListener("click", async event => {
@@ -588,10 +637,14 @@ document.addEventListener("click", async event => {
   // Leaves the current position in the history, so Back returns to it.
   history.pushState(null, "", location.href);
   await openGame(link.dataset.openGame, +link.dataset.openPly);
-  // On narrow windows the board sits above the text and may be out of sight.
-  const box = $("board").getBoundingClientRect();
-  if (box.top < 0 || box.top > innerHeight / 2) $("board").scrollIntoView({ block: "center" });
+  showBoard();
 });
+
+/* On narrow windows the board can be out of sight of whatever was just clicked. */
+function showBoard() {
+  const box = $("board").getBoundingClientRect();
+  if (box.top < 0 || box.top > innerHeight / 2) $("seatTop").scrollIntoView({ block: innerWidth <= 760 ? "start" : "center" });
+}
 
 /* ---- place in the address bar -------------------------------------------
    The run, game and move, so a refresh, Back or a copied link returns to them. */
@@ -752,7 +805,29 @@ function setEvalBar(cp, mate, matedBy) {
   // follows the board's orientation.
   $("evalWrap").classList.toggle("flip", state.flipped);
   $("evalBar").style.height = pct + "%";
-  $("evalNum").textContent = text;
+  showCaption(text, cp, mate, matedBy);
+}
+
+/* Who is ahead, in words and from the player's side. The engine's number is the tooltip. */
+function showCaption(number, cp, mate, matedBy) {
+  const box = $("boardCaption");
+  if (!state.game) { box.textContent = ""; return; }
+  const mine = state.game.user_color;
+  const ahead = matedBy || (mate != null ? (mate > 0 ? "white" : "black") : cp >= 0 ? "white" : "black");
+  const good = ahead === mine;
+  const size = Math.abs(cp ?? 0);
+  const words = matedBy ? (good ? "Checkmate. You won." : "Checkmate. You lost.")
+    : mate != null ? (good ? "You can force checkmate." : "Your opponent can force checkmate.")
+    : cp == null ? ""
+    : size < 60 ? "The position is about even."
+    : size < 150 ? (good ? "You're slightly better." : "You're slightly worse.")
+    : size < 300 ? (good ? "You're clearly better." : "You're clearly worse.")
+    : (good ? "You're winning." : "You're losing.");
+  const turn = state.ply % 2 ? "black" : "white";
+  const arrow = state.showArrow && state.moves[state.ply]?.best_uci
+    ? ` The green arrow is ${turn === mine ? "your" : "your opponent's"} best move now.` : "";
+  box.textContent = words + arrow;
+  box.title = `Computer's score: ${number}`;
 }
 
 function seatHtml(colour, game) {
@@ -833,48 +908,119 @@ function goTo(ply) {
 /* ---- tabs -------------------------------------------------------------- */
 function renderTab(html) { $("tabBody").innerHTML = html; $("tabBody").scrollTop = 0; }
 
-const SEVERITY_WORDS = { blunder: "Blunder", mistake: "Mistake", inaccuracy: "Inaccuracy" };
+const SEVERITY_WORDS = { blunder: "Blunder", mistake: "Mistake", inaccuracy: "Small slip" };
 
-function moveVerdict(m) {
-  if (m.best_san && m.best_san === m.played_san) return "The engine's first choice.";
-  const better = m.best_san ? ` The engine prefers <code>${esc(m.best_san)}</code>.` : "";
-  if (m.cp_lost == null) return `Not scored.${better}`;
-  const word = m.is_player_move && SEVERITY_WORDS[m.severity];
-  const pawns = m.cp_lost / 100;
-  const cost = pawns < 0.1 ? "Costs almost nothing"
-    : pawns >= 10 ? "Costs more than 10 pawns" : `Costs about ${pawns.toFixed(1)} pawns`;
-  return `${word ? `<b class="sev-${esc(m.severity)}">${word}.</b> ` : ""}${cost}.${better}`;
+/* What a loss is comparable to, for readers who don't think in hundredths of a pawn. */
+function costWords(cp) {
+  return cp < 75 ? "less than a pawn" : cp < 150 ? "about a pawn" : cp < 250 ? "about two pawns"
+    : cp < 400 ? "about a knight or bishop" : cp < 700 ? "about a rook" : "a queen or more";
+}
+
+function moveVerdict(m, ply) {
+  const whose = m.is_player_move ? "" : "Your opponent's move. ";
+  if (m.best_san && m.best_san === m.played_san) return `${whose}The best move here.`;
+  if (m.cp_lost == null) return whose;
+  // The answer is one click away rather than printed: looking for it first is the practice.
+  const better = m.best_san
+    ? ` Look for something better, then ${moveLink(state.gameId, ply - 1, "see the best move", "Go back to before this move")}.` : "";
+  const word = SEVERITY_WORDS[m.severity];
+  if (!word) return `${whose}${m.is_player_move ? "A good move." : "A reasonable move."}`;
+  const label = `<b class="sev-${esc(m.severity)}">${word}.</b> `;
+  return m.is_player_move
+    ? `${label}It cost you as much as losing ${costWords(m.cp_lost)}.${better}`
+    : `${whose}${label}That's your chance: the green arrow is the best reply.`;
+}
+
+const ownSlips = () => state.moves.map((m, i) => ({ m, ply: i + 1 }))
+  .filter(({ m }) => m.is_player_move && (m.severity === "blunder" || m.severity === "mistake"));
+
+/* Coaching is charged to somebody, so each button that asks for it says so. */
+function keyNote() {
+  if (account.claude_key?.hint) return "Uses your Claude key. It's saved, so reading it again is free.";
+  return account.claude_key?.has_access ? "It's saved, so reading it again is quick." : "Needs a Claude API key.";
+}
+
+/* A button that asks for coaching, or the way to set it up. */
+function askButton(id, text) {
+  const ready = account.claude_key?.hint || account.claude_key?.has_access;
+  return ready
+    ? `<button id="${id}" class="primary">${text}</button><p class="note">${keyNote()}</p>`
+    : `<button class="primary" data-open-account>${account.logged_in ? "Add a Claude key" : "Log in to set up coaching"}</button>
+       <p class="note">Written coaching runs on your own Claude API key. The board and analysis are free without one.</p>`;
+}
+
+function welcomeHtml() {
+  if (state.running) {
+    return `<h3 class="headline">Checking your games</h3>
+      <p>You can open any game in the list as soon as it's ready.</p>`;
+  }
+  if (state.games.length) {
+    return `<h3 class="headline">What would you like to work on?</h3>
+      <ol class="steps">
+        <li><b>One game.</b> Click it in the list to see which moves hurt you most.</li>
+        <li><b>Your habits.</b> The coach reads all your games and tells you the one thing to fix first.</li>
+      </ol>
+      <div class="actions"><button class="primary" data-go="report">Open My coach</button>
+        <button data-go="openings">See my openings</button></div>`;
+  }
+  return `<h3 class="headline">Learn from your own games</h3>
+    <ol class="steps">
+      <li><b>Type your username</b> at the top, choose Chess.com or Lichess, and press <b>Analyze</b>.</li>
+      <li><b>Click a game</b> to see the moves that hurt you most.</li>
+      <li><b>Ask the coach</b> why, in plain words, and what to do next time.</li>
+    </ol>
+    <p class="muted">No account is needed to analyze games. Log in to save them and get written coaching.</p>
+    <div class="actions"><button data-open-help>How it works</button></div>`;
+}
+
+/* The start of a game: what happened, and where to look first. */
+function gameStartHtml() {
+  const g = state.game;
+  const result = g.user_score === 1 ? "You won" : g.user_score === 0 ? "You lost" : g.user_score === 0.5 ? "You drew" : "You played";
+  const slips = ownSlips();
+  const worst = [...slips].sort((a, b) => (b.m.win_prob_lost ?? 0) - (a.m.win_prob_lost ?? 0)).slice(0, 4)
+    .sort((a, b) => a.ply - b.ply);
+  return `<h3 class="headline">${result} as ${esc(g.user_color)}${g.opponent ? ` against ${esc(g.opponent)}` : ""}</h3>` +
+    (worst.length
+      ? `<p>${worst.length === 1 ? "This move hurt you most. Click it" : "These moves hurt you most. Click one"} to see it on the board.</p>` +
+        worst.map(({ m, ply }) => `<button class="slip" data-ply-go="${ply}">
+          <b class="sev-${esc(m.severity)}">${esc(moveName(ply, m.played_san))}</b>
+          <span>${SEVERITY_WORDS[m.severity]}</span></button>`).join("")
+      : `<p>No big mistakes in this one. Step through with the arrow buttons under the board.</p>`) +
+    `<div class="actions"><button class="primary" data-go="game">Explain this game</button></div>`;
 }
 
 function renderMoveTab() {
   const body = $("tabBody");
-  if (state.ply === 0) {
-    body.innerHTML = '<span class="muted">Step to a move to explain it.</span>';
-    return;
-  }
+  if (!state.game) { body.innerHTML = welcomeHtml(); return; }
+  if (state.ply === 0) { body.innerHTML = gameStartHtml(); return; }
   const m = state.moves[state.ply - 1];
   const cached = state.cache[m.fen_before_key];
-  const number = `${m.move_number}${m.side_to_move === "white" ? "." : "..."}`;
+  const next = ownSlips().find(({ ply }) => ply > state.ply);
+  const nav = `<div class="actions">
+      ${next ? `<button data-ply-go="${next.ply}">Next mistake ›</button>` : ""}
+      <button data-ply-go="0">Biggest mistakes in this game</button></div>`;
   const facts = `
     <div class="card rule">
-      <h4>${esc(number)} ${esc(m.played_san)}
+      <h4>${esc(moveName(state.ply, m.played_san))}
         <span class="sev-${esc(m.severity)}">${esc(severityMark(m))}</span></h4>
-      <p>${moveVerdict(m)}</p>
-      ${m.best_line_san?.length ? '<p class="label">Engine line</p><p><code>' + esc(m.best_line_san.join(" ")) + "</code></p>" : ""}
-      ${m.tags?.length ? '<p class="muted">' + m.tags.map(t => esc(t.replace(/_/g, " "))).join(" &middot; ") + "</p>" : ""}
+      <p>${moveVerdict(m, state.ply)}</p>
+      ${m.best_line_san?.length ? details("How the computer would continue",
+          `<p><code>${esc(m.best_line_san.join(" "))}</code></p>`) : ""}
     </div>`;
 
   if (cached) {
     body.innerHTML = facts + `
       <div class="card">
         <h4>${esc(cached.headline)}</h4>
-        <p>${esc(cached.explanation)}</p>
-        <p class="label">Instead</p><p>${esc(cached.better_plan)}</p>
-        <p class="label">Concept</p><p>${esc(cached.concept)}</p>
-      </div>`;
+        <p>${rich(cached.explanation)}</p>
+        <p><b>Better:</b> ${rich(cached.better_plan)}</p>
+        <p class="try"><b>Remember:</b> ${rich(cached.concept)}</p>
+      </div>` + nav;
     return;
   }
-  body.innerHTML = facts + '<button id="explainBtn" class="primary">Explain this move</button>';
+  body.innerHTML = facts + askButton("explainBtn", "Explain this move") + nav;
+  if (!$("explainBtn")) return;
   $("explainBtn").onclick = async () => {
     const btn = $("explainBtn");
     btn.disabled = true; btn.innerHTML = busy("Thinking…");
@@ -885,14 +1031,21 @@ function renderMoveTab() {
         body: JSON.stringify({ fen: m.fen_before_key, move: m.played_uci, rating: state.rating }),
       });
       state.cache[m.fen_before_key] = res.feedback;
-      renderMoveTab();
+      if (state.tab === "move" && state.moves[state.ply - 1] === m) renderMoveTab();
     } catch (e) {
       btn.disabled = false; btn.textContent = "Explain this move";
       body.querySelectorAll(".failure").forEach(el => el.remove());
-      body.insertAdjacentHTML("beforeend", `<div class="failure">${errorHtml(e)}</div>`);
+      btn.insertAdjacentHTML("afterend", `<div class="failure">${errorHtml(e)}</div>`);
     }
   };
 }
+
+document.addEventListener("click", e => {
+  const go = e.target.closest("[data-go]"), ply = e.target.closest("[data-ply-go]");
+  if (go) openTab(go.dataset.go);
+  if (ply) goTo(+ply.dataset.plyGo);
+  if (e.target.closest("[data-open-help]")) $("helpDialog").showModal();
+});
 
 /* ---- report building blocks -------------------------------------------- */
 function scorecard(s, full) {
@@ -911,9 +1064,9 @@ function scorecard(s, full) {
   // giving up another 400cp says nothing about how well you played.
   const competitive = s.average_centipawn_loss_competitive;
   return `<div class="scorecard">
-    ${tile(s.average_centipawn_loss ?? "--", "avg cp loss", "",
-           competitive == null ? "" : `${competitive} in live positions`)}
-    ${s.engine_best_move_rate == null ? "" : tile(Math.round(s.engine_best_move_rate * 100) + "%", "engine's move", "sev-ok")}
+    ${tile(s.average_centipawn_loss == null ? "--" : inPawns(s.average_centipawn_loss), "pawns lost per move", "",
+           competitive == null ? "" : `${inPawns(competitive)} while the game was close`)}
+    ${s.engine_best_move_rate == null ? "" : tile(Math.round(s.engine_best_move_rate * 100) + "%", "best moves found", "sev-ok")}
   </div>`;
 }
 
@@ -994,7 +1147,26 @@ function themes(list) {
     <div class="card">
       <h4>${rich(t.title)}</h4>
       ${clipped(t.detail, t.evidence)}
+      ${t.try_this ? `<p class="try"><b>Try this:</b> ${rich(t.try_this)}</p>` : ""}
     </div>`).join("");
+}
+
+/* The one habit to fix first, in full. */
+function focusHtml(t) {
+  if (!t) return "";
+  const proof = (t.evidence || []).filter(id => state.facts[id]).map(id => `<li>${esc(factText(state.facts[id]))}</li>`).join("");
+  return `<p class="label">Work on this first</p>
+    <div class="card focus">
+      <h4>${rich(t.title)}</h4>
+      <p>${rich(t.detail)}</p>
+      ${t.example ? `<p><b>For example:</b> ${rich(t.example)}</p>` : ""}
+      ${t.try_this ? `<p class="try"><b>Try this next game:</b> ${rich(t.try_this)}</p>` : ""}
+      ${proof ? `<details class="more"><summary>Show the numbers</summary><ul>${proof}</ul></details>` : ""}
+    </div>`;
+}
+
+function section(title, html) {
+  return html ? `<details class="section"><summary>${esc(title)}</summary><div>${html}</div></details>` : "";
 }
 
 function timeControlHtml(advice, data) {
@@ -1037,13 +1209,13 @@ function clockTable(c) {
   const s = c.snap_moves, d = c.considered_moves;
   if (s && d) {
     html += `<p class="muted">Under ${esc(s.threshold_seconds)}s: ${esc(s.count)} moves,
-      ${esc(s.average_centipawn_loss)} avg cp lost, ${esc(s.blunders)} blunders.
-      Slower: ${esc(d.count)} moves, ${esc(d.average_centipawn_loss)} avg cp lost,
+      ${inPawns(s.average_centipawn_loss)} pawns lost per move, ${esc(s.blunders)} blunders.
+      Slower: ${esc(d.count)} moves, ${inPawns(d.average_centipawn_loss)} pawns lost per move,
       ${esc(d.blunders)} blunders.</p>`;
   }
   if (c.time_trouble) {
     html += `<p class="muted">Under ${esc(c.time_trouble.below_seconds)}s on the clock:
-      ${esc(c.time_trouble.moves)} moves, ${esc(c.time_trouble.average_centipawn_loss)} avg cp lost.</p>`;
+      ${esc(c.time_trouble.moves)} moves, ${inPawns(c.time_trouble.average_centipawn_loss)} pawns lost per move.</p>`;
   }
   return html;
 }
@@ -1069,8 +1241,8 @@ function conversionHtml(conv, missed) {
       slipped within a move.</p>` +
       (missed.examples || []).slice(0, 3).map(m =>
         `<div class="card">After their <code>${esc(m.opponent_move)}</code> you were
-         +${esc(Math.round(m.advantage_offered_cp / 100))}; you played
-         ${replyLink(m)}${m.engine_wanted ? ", engine wanted <code>" + esc(m.engine_wanted) + "</code>" : ""}.</div>`).join("");
+         winning; you played
+         ${replyLink(m)}${m.engine_wanted ? ", but better was <code>" + esc(m.engine_wanted) + "</code>" : ""}.</div>`).join("");
   }
   return html;
 }
@@ -1113,43 +1285,69 @@ function betterHtml(gameId, moment) {
   return moveLink(gameId, moment.ply - 1, best, "Show this on the board") + text.slice(esc(best).length);
 }
 
-async function loadGameReview() {
-  if (!state.gameId) return renderTab('<span class="muted">Pick a game first.</span>');
-  renderTab(`<span class="muted">${busy("Reviewing…")}</span>`);
+/* Coaching asked for on this page, kept so that leaving a tab and coming back neither
+   asks nor pays twice. A failure is forgotten, so it can be retried. */
+function once(key, ask) {
+  state.written[key] ??= ask().catch(e => { delete state.written[key]; throw e; });
+  return state.written[key];
+}
+
+async function loadGameReview(ask) {
+  const id = state.gameId;
+  if (!id) return renderTab('<p class="muted">Click a game in the list first. Then the coach can explain it here.</p>');
+  const here = () => state.tab === "game" && state.gameId === id;
+  const key = `game:${id}`;
+  const asked = ask || key in state.written;
+  renderTab(`<p class="muted">${busy(asked ? "Reading your game… This can take a minute." : "Looking for a saved review…")}</p>`);
+  let d;
   try {
-    const reviewed = state.gameId;
-    const d = await api(`/feedback/game/${reviewed}`);
-    setCites(d.citations);
-    state.reviewing = reviewed;
-    const f = d.feedback;
-    renderTab(scorecard(d.statistics) + `
-      <p class="label">Summary</p>${clipped(f.summary)}
-      <p class="label">Critical moments</p>
-      ${f.critical_moments.map(c => `
-        <div class="card">
-          <h4>${moveLink(reviewed, c.ply, moveName(c.ply, c.move_san), "Show this position")}</h4>
-          <p>${rich(c.what_happened)}</p>
-          <p><b>Better:</b> ${betterHtml(reviewed, c)}</p>
-        </div>`).join("")}
-      <p class="label">Takeaway</p><p>${rich(f.takeaway)}</p>
-      ${details("Accuracy figures", scorecard(d.statistics, true))}`);
-  } catch (e) { renderTab(errorHtml(e)); }
+    d = await (asked ? once(key, () => api(`/feedback/game/${id}`)) : api(`/feedback/game/${id}?saved_only=true`));
+  } catch (e) {
+    if (!here()) return;
+    if (asked || e.status !== 503) return renderTab(errorHtml(e));
+    renderTab(`<h3 class="headline">What happened in this game?</h3>
+      <p>The coach tells the story of the game, explains the few moments that mattered, and gives you
+        one thing to remember.</p>${askButton("askGame", "Explain this game")}`);
+    if ($("askGame")) $("askGame").onclick = () => loadGameReview(true);
+    return;
+  }
+  if (!here()) return;
+  setCites(d.citations);
+  state.reviewing = id;
+  const f = d.feedback;
+  renderTab(`<p class="label">What happened</p><p>${rich(f.summary)}</p>
+    <div class="card focus"><p><b>Remember this:</b> ${rich(f.takeaway)}</p></div>
+    ${f.critical_moments.length ? '<p class="label">The moments that mattered</p><p class="muted">Click a move to see it on the board.</p>' : ""}
+    ${f.critical_moments.map(c => `
+      <div class="card">
+        <h4>${moveLink(id, c.ply, moveName(c.ply, c.move_san), "Show this position")}</h4>
+        <p>${rich(c.what_happened)}</p>
+        <p><b>Better:</b> ${betterHtml(id, c)}</p>
+      </div>`).join("")}
+    ${details("The numbers", scorecard(d.statistics) + scorecard(d.statistics, true))}`);
+}
+
+/* A result in words. Two games say nothing about an opening. */
+function openingVerdict(o) {
+  if (o.games < 3) return "too few games to judge";
+  return o.score_pct >= 60 ? "going well" : o.score_pct >= 40 ? "about even" : "costing you points";
 }
 
 async function loadOpenings() {
-  if (!state.jobId) return renderTab('<span class="muted">Run an analysis first.</span>');
-  renderTab(`<span class="muted">${busy("Loading openings…")}</span>`);
+  if (!state.jobId) return renderTab('<p class="muted">Analyze some games first. Your openings will be listed here.</p>');
+  renderTab(`<p class="muted">${busy("Loading openings…")}</p>`);
   try {
     const list = await api(`/feedback/openings/${state.jobId}`);
+    if (state.tab !== "openings") return;
     if (!list.length) return renderTab('<span class="muted">No openings identified yet.</span>');
-    renderTab('<p class="label">Pick an opening to coach</p>' + list.map((o, i) => {
+    renderTab(`<p>How you start your games. Pick one to learn its plan and where your games left it.</p>
+      <p class="note">${keyNote()}</p>` + list.map((o, i) => {
       const where = o.game_numbers?.length
         ? o.game_numbers.map(n => `<a class="cite" href="#" data-game="${n}">Game ${n}</a>`).join(" ") : "";
       return `<div class="card"><h4>${esc(o.opening)} <span class="muted">as ${esc(o.colour)}</span></h4>
-        <p class="muted">${esc(o.games)} game${o.games > 1 ? "s" : ""} &middot; scored
-        ${esc(o.score_pct)}%${o.eco ? " &middot; " + esc(o.eco) : ""}</p>
+        <p class="muted" title="You scored ${esc(o.score_pct)}%">${esc(o.games)} game${o.games > 1 ? "s" : ""} &middot; ${openingVerdict(o)}</p>
         ${where ? `<p>${where}</p>` : ""}
-        <button data-open="${i}">Coach this opening</button></div>`;
+        <button data-open="${i}">Explain this opening</button></div>`;
     }).join(""));
     wireGameNumberLinks();
     $("tabBody").querySelectorAll("[data-open]").forEach(btn => {
@@ -1162,32 +1360,33 @@ async function coachOpening(o, btn) {
   btn.disabled = true; btn.innerHTML = busy("Thinking…");
   try {
     const q = `name=${encodeURIComponent(o.opening)}&colour=${encodeURIComponent(o.colour)}`;
-    const d = await api(`/feedback/opening/${state.jobId}?${q}`);
+    const d = await once(`opening:${state.jobId}:${q}`, () => api(`/feedback/opening/${state.jobId}?${q}`));
+    if (state.tab !== "openings") return;
     setCites(d.citations);
     state.reviewing = null;
     const f = d.feedback;
     const refs = Object.fromEntries((d.games || []).map(g => [g.ref, g]));
     renderTab(`<h3 class="headline">${esc(f.opening)} <span class="muted">as ${esc(o.colour)}</span></h3>
-      <p class="muted">${rich(f.theory_confidence)}</p>
-      <p class="label">The idea</p><p>${rich(f.the_idea)}</p>
-      <p class="label">Middlegame it aims for</p><p>${rich(f.typical_middlegame)}</p>
-      <p class="label">Pawn structure</p><p>${rich(f.pawn_structure)}</p>
-      <p class="label">Your version</p><p>${rich(f.your_version)}</p>
-      ${f.divergences.length ? '<p class="label">Where you parted from the plan</p>' : ""}
+      <p class="label">The plan</p><p>${rich(f.the_idea)}</p>
+      <p class="label">How your games went</p><p>${rich(f.your_version)}</p>
+      <div class="card focus"><p><b>Try this next time:</b> ${rich(f.focus)}</p></div>
+      ${f.divergences.length ? '<p class="label">Where you left the plan</p>' : ""}
       ${f.divergences.map(v => {
         const g = refs[v.game_ref];
         return `<div class="card">
-          <h4>${rich(v.move)} — ${rich(v.what_you_played)}
+          <h4>${rich(v.move)}
             ${g ? `<a class="cite" href="#" data-game="${g.number}">${esc(g.label)}</a>` : ""}</h4>
-          <p class="label">The plan wants</p><p>${rich(v.what_the_plan_wants)}</p>
-          <p class="label">Engine</p><p>${rich(v.engine_note)}</p></div>`;
+          <p>${rich(v.what_you_played)}</p>
+          <p><b>The plan:</b> ${rich(v.what_the_plan_wants)}</p>
+          <p class="muted">${rich(v.engine_note)}</p></div>`;
       }).join("")}
-      <p class="label">Focus</p><p>${rich(f.focus)}</p>
+      ${section("More about this opening", `<p>${rich(f.typical_middlegame)}</p><p>${rich(f.pawn_structure)}</p>
+        <p class="muted">${rich(f.theory_confidence)}</p>`)}
       <p style="margin-top:14px"><button id="backToOpenings">&lsaquo; All openings</button></p>`);
     wireGameNumberLinks();
     $("backToOpenings").onclick = loadOpenings;
   } catch (e) {
-    btn.disabled = false; btn.textContent = "Coach this opening";
+    btn.disabled = false; btn.textContent = "Explain this opening";
     btn.insertAdjacentHTML("afterend", errorHtml(e));
   }
 }
@@ -1206,11 +1405,12 @@ function wireGameNumberLinks() {
 
 /* Written in the background, so leaving and coming back joins the same report.
    Returns null once this view of it has been left or replaced. */
-async function waitForReport(speed) {
+async function waitForReport(speed, savedOnly) {
   const run = state.reportRun = {};
   const left = () => state.reportRun !== run || state.tab !== "report";
   const { report_id } = await api(
-    `/feedback/report/${state.jobId}${speed ? "?speed=" + encodeURIComponent(speed) : ""}`, { method: "POST" });
+    `/feedback/report/${state.jobId}?${new URLSearchParams({ ...(speed && { speed }), ...(savedOnly && { saved_only: true }) })}`,
+    { method: "POST" });
   for (let wait = 500; !left(); wait = 2000) {
     await pause(wait);
     if (left()) break;
@@ -1220,42 +1420,70 @@ async function waitForReport(speed) {
   return null;
 }
 
-async function loadReport() {
-  if (!state.jobId) return renderTab('<span class="muted">Run an analysis first.</span>');
-  renderTab(`<p class="muted">${busy("Reading your games…")}</p>
-    <p class="muted">A new report takes a minute or two. You can leave and come back; it keeps going.</p>`);
+function speedPicker() {
+  if (state.speeds.length < 2) return "";
+  const option = (value, text) => `<option value="${esc(value)}"${state.speed === value ? " selected" : ""}>${esc(text)}</option>`;
+  return `<p><label>Look at <select id="speedFilter">${option("", "all my games")}
+    ${state.speeds.map(sp => option(sp, `${sp} games only`)).join("")}</select></label></p>`;
+}
+
+function renderReportTab(html) {
+  renderTab(speedPicker() + html);
+  if ($("speedFilter")) $("speedFilter").onchange = e => { state.speed = e.target.value; loadReport(); };
+}
+
+async function loadReport(ask) {
+  if (!state.jobId) return renderTab('<p class="muted">Analyze some games first. Then the coach can look for patterns in them.</p>');
+  // Patterns need whole games; a report on half of them would cost the same.
+  if (!state.done) return renderTab('<p class="muted">Your coach can start as soon as all the games are analyzed. This page will update by itself.</p>');
+  const key = `report:${state.jobId}:${state.speed}:${state.games.length}`;
+  const asked = ask || state.written[key];
+  renderReportTab(asked
+    ? `<p class="muted">${busy("Reading your games…")}</p>
+       <p class="muted">A new report takes a minute or two. You can leave and come back; it keeps going.</p>`
+    : `<p class="muted">${busy("Looking for a saved report…")}</p>`);
+  if (ask) state.written[key] = true;
+  let d;
   try {
-    const d = await waitForReport($("speedFilter").value);
-    if (!d) return;
-    setCites(d.citations, d.facts);
-    state.reviewing = null;
-    const f = d.feedback;
-    const exitNote = d.book_exits?.unavailable
-      ? `<p class="note">${esc(d.book_exits.unavailable)}</p>` : "";
-    const numbers = scorecard(d.statistics, true) + ratesHtml(d.rates) +
-      details("Openings you play", openingsTable(d.openings)) +
-      details("Time per move", clockTable(d.clock)) +
-      details("Winning positions and missed chances", conversionHtml(d.conversion, d.missed_punishment));
-    renderTab(`
-      <h3 class="headline">${rich(f.headline)}</h3>
-      ${scorecard(d.statistics)}
-      ${hotspot(d.rates)}
-      <p class="label">What to fix</p>${themes(f.weaknesses)}
-      <p class="label">How to practice</p>${f.drills.map(x => `<div class="card">${clipped(x)}</div>`).join("")}
-      <p class="label">What's working</p>${themes(f.strengths)}
-      <p class="label">Openings</p>${clipped(f.openings)}${exitNote}
-      <p class="label">Clock</p>${clipped(f.clock)}
-      <p class="label">By time control</p>${timeControlHtml(f.by_time_control, d.by_time_control)}
-      <div style="margin-top:18px">
-        ${details("All the numbers", numbers)}
-        ${details("Evidence behind this report", claimsHtml(f.claims))}
-      </div>
-      ${groundingHtml(d.grounding)}`);
+    d = await waitForReport(state.speed, !asked);
   } catch (e) {
+    delete state.written[key];
     if (state.tab !== "report") return;
-    renderTab(`${errorHtml(e)}
-      <p class="muted">Nothing was saved, so retrying is safe once the cause is fixed.</p>`);
+    if (asked || e.status !== 503) {
+      return renderReportTab(`${errorHtml(e)}<p class="muted">Nothing was saved, so it's safe to try again.</p>`);
+    }
+    renderReportTab(`<h3 class="headline">What should you work on?</h3>
+      <p>The coach reads all these games together and looks for the habits behind your losses. You'll get
+        one thing to fix first, an example from your own games, and a short plan for the week.</p>
+      ${state.games.length < 10 ? '<p class="muted">It works best with 10 or more games.</p>' : ""}
+      ${askButton("askReport", "Get my coaching")}`);
+    if ($("askReport")) $("askReport").onclick = () => loadReport(true);
+    return;
   }
+  if (!d) return;
+  setCites(d.citations, d.facts);
+  state.reviewing = null;
+  const f = d.feedback;
+  const exitNote = d.book_exits?.unavailable ? `<p class="note">${esc(d.book_exits.unavailable)}</p>` : "";
+  const numbers = scorecard(d.statistics) + scorecard(d.statistics, true) + hotspot(d.rates) + ratesHtml(d.rates) +
+    details("Openings you play", openingsTable(d.openings)) +
+    details("Time per move", clockTable(d.clock)) +
+    details("Winning positions and missed chances", conversionHtml(d.conversion, d.missed_punishment));
+  const [first, ...others] = f.weaknesses;
+  renderReportTab(`
+    <h3 class="headline">${rich(f.headline)}</h3>
+    ${focusHtml(first)}
+    ${f.drills.length ? `<p class="label">Your plan this week</p><ol class="steps">${f.drills.map(x => `<li>${rich(x)}</li>`).join("")}</ol>` : ""}
+    ${f.strengths.length ? `<p class="label">What you already do well</p>${themes(f.strengths)}` : ""}
+    <div style="margin-top:18px">
+      ${section("What to work on after that", themes(others))}
+      ${section("Your openings", `<p>${rich(f.openings)}</p>${exitNote}`)}
+      ${section("Your use of time", `<p>${rich(f.clock)}</p>`)}
+      ${section("Fast and slow games", timeControlHtml(f.by_time_control, d.by_time_control))}
+      ${section("All the numbers", numbers)}
+      ${section("How the coach reached this", claimsHtml(f.claims))}
+    </div>
+    ${groundingHtml(d.grounding)}`);
 }
 
 /* ---- games ------------------------------------------------------------- */
@@ -1267,10 +1495,10 @@ function renderGames() {
     return;
   }
   const done = state.games.filter(g => g.analyzed).length;
-  $("gameCount").textContent = `${done}/${state.games.length}`;
+  $("gameCount").textContent = done < state.games.length ? `${done} of ${state.games.length} ready` : done;
 
   const changed = setHtml(list, state.games.map(g => {
-    const chip = g.user_score === 1 ? ["w", "W"] : g.user_score === 0 ? ["l", "L"] : ["d", "D"];
+    const chip = g.user_score === 1 ? ["w", "Won"] : g.user_score === 0 ? ["l", "Lost"] : ["d", "Draw"];
     return `<div class="game${g.analyzed ? "" : " pending"}${state.gameId === g.game_id ? " active" : ""}"
                  data-id="${esc(g.game_id)}">
       <span class="gnum">${!g.analyzed && state.running ? busy("") : g.number}</span>
@@ -1289,7 +1517,7 @@ function renderGames() {
   if (!changed) return;
 
   list.querySelectorAll(".game:not(.pending)").forEach(el => {
-    el.onclick = () => openGame(el.dataset.id, 0);
+    el.onclick = async () => { await openGame(el.dataset.id, 0); showBoard(); };
   });
 }
 
@@ -1301,16 +1529,10 @@ function showGames(games) {
   state.games = games;
   if (games.length) state.rating = games[0].user_rating;
 
-  const speeds = [...new Set(games.map(g => g.speed).filter(Boolean))].sort();
-  const filter = $("speedFilter");
-  if (filter.dataset.speeds !== speeds.join()) {
-    filter.dataset.speeds = speeds.join();
-    filter.hidden = speeds.length < 2;
-    const keep = filter.value;
-    filter.innerHTML = '<option value="">All time controls</option>' +
-      speeds.map(sp => `<option value="${esc(sp)}">${esc(sp)} only</option>`).join("");
-    filter.value = keep;
-  }
+  state.speeds = [...new Set(games.map(g => g.speed).filter(Boolean))].sort();
+  if (!state.speeds.includes(state.speed)) state.speed = "";
+  document.body.classList.toggle("fresh", !state.jobId);
+  if (state.tab === "move" && !state.game) renderMoveTab();
   renderGames();
 }
 
@@ -1416,14 +1638,13 @@ async function pollJob() {
   // games rows are written before their plies are walked, so poll them every tick
   // rather than waiting for a whole game to complete.
   await loadGames();
-  // The report reads patterns across whole games; offering it mid-run invites a
-  // full-price call on partial data.
-  $("reportBtn").disabled = job.status !== "done";
-  $("reportBtn").title = job.status === "done" ? "" : "Available when analysis finishes";
+  const finished = job.status === "done" && !state.done;
+  state.done = job.status === "done";
   if (job.status === "done") {
     setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
     // Your own games join the rest of your saved ones.
     if (isMine(job.platform, job.username)) await openSaved(job.platform).catch(() => {});
+    if (finished && state.tab === "report") loadReport();
   }
   if (job.status === "error") setHtml($("status"), `<span class="err">${esc(job.error)}</span>`);
   return state.running;
@@ -1570,11 +1791,11 @@ async function openSaved(platform) {
   const games = await api(`/feedback/games/${jobId}`);
   if (!games.length) return false;
   state.jobId = jobId;
+  state.running = false;
   showGames(games);
   $("platform").value = platform;
   $("username").value = account.accounts[platform];
-  $("reportBtn").disabled = false;
-  $("reportBtn").title = games.length > 100 ? "Covers your 100 most recent games" : "";
+  state.done = true;
   setHtml($("status"), `${games.length} saved ${PLATFORM_NAMES[platform]} game${games.length === 1 ? "" : "s"}`);
   return true;
 }
@@ -1604,16 +1825,16 @@ $("accountDialog").onclick = e => {
 };
 /* Clicking outside closes it. The press must start outside too, so that dragging to
    select text in a field and letting go past the edge does not. */
-function outsideDialog(e) {
-  const box = $("accountDialog").getBoundingClientRect();
-  return e.target === $("accountDialog") &&
-    (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+for (const dialog of document.querySelectorAll("dialog")) {
+  const outside = e => {
+    const box = dialog.getBoundingClientRect();
+    return e.target === dialog &&
+      (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+  };
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", e => { pressedOutside = outside(e); });
+  dialog.addEventListener("click", e => { if (pressedOutside && outside(e)) dialog.close(); });
 }
-let pressedOutside = false;
-$("accountDialog").addEventListener("pointerdown", e => { pressedOutside = outsideDialog(e); });
-$("accountDialog").addEventListener("click", e => {
-  if (pressedOutside && outsideDialog(e)) $("accountDialog").close();
-});
 $("accountDialog").onsubmit = e => {
   e.preventDefault();
   const form = e.target;
@@ -1637,6 +1858,7 @@ async function startAccount() {
   const result = new URLSearchParams(location.search).get("login");
   if (result) history.replaceState(null, "", location.pathname);
   await refreshAccount().catch(() => {});
+  if (state.tab === "move") renderMoveTab();
   if (result) {
     renderAccount(LOGIN_RESULTS[result] || LOGIN_RESULTS.failed, result !== "ok");
     $("accountDialog").showModal();
@@ -1653,7 +1875,8 @@ startAccount();
 /* ---- wiring ------------------------------------------------------------ */
 $("analyze").onclick = runAnalysis;
 $("username").onkeydown = e => { if (e.key === "Enter") runAnalysis(); };
-$("reportBtn").onclick = () => { selectTab("report"); loadReport(); };
+$("helpBtn").onclick = () => $("helpDialog").showModal();
+$("helpDialog").onclick = e => { if (e.target.closest("[data-close-help]")) $("helpDialog").close(); };
 $("first").onclick = () => goTo(0);
 $("prev").onclick = () => goTo(state.ply - 1);
 $("next").onclick = () => goTo(state.ply + 1);
@@ -1665,7 +1888,7 @@ $("arrowToggle").onclick = () => {
   goTo(state.ply);
 };
 document.onkeydown = e => {
-  if (document.activeElement.tagName === "INPUT" || $("accountDialog").open) return;
+  if (/INPUT|SELECT/.test(document.activeElement.tagName) || document.querySelector("dialog[open]")) return;
   if (e.key === "ArrowLeft") goTo(state.ply - 1);
   if (e.key === "ArrowRight") goTo(state.ply + 1);
   if (e.key === "Home") goTo(0);
@@ -1677,16 +1900,23 @@ function selectTab(tab) {
   document.querySelectorAll(".tabs button").forEach(b =>
     b.classList.toggle("active", b.dataset.tab === tab));
 }
-document.querySelectorAll(".tabs button").forEach(btn => {
-  btn.onclick = () => {
-    selectTab(btn.dataset.tab);
-    if (btn.dataset.tab === "game") loadGameReview();
-    else if (btn.dataset.tab === "openings") loadOpenings();
-    else if (btn.dataset.tab === "report") loadReport();
-    else renderMoveTab();
-  };
+function openTab(tab) {
+  selectTab(tab);
+  if (tab === "game") loadGameReview();
+  else if (tab === "openings") loadOpenings();
+  else if (tab === "report") loadReport();
+  else renderMoveTab();
+}
+document.querySelectorAll(".tabs button").forEach(btn => { btn.onclick = () => openTab(btn.dataset.tab); });
+// Coaching buttons depend on the account, so they catch up when it changes.
+const coachAccess = () => `${account.claude_key?.hint}/${account.claude_key?.has_access}/${account.logged_in}`;
+let accessShown = "";
+$("accountDialog").addEventListener("toggle", () => {
+  if ($("accountDialog").open) accessShown = coachAccess();
+  else if (accessShown !== coachAccess()) openTab(state.tab);
 });
 
+renderMoveTab();
 renderSeats();
 setEvalBar(0, null);
 // Draw immediately with whatever is available, then again once the sprite lands,
