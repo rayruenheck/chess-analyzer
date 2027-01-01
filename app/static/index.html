@@ -500,6 +500,8 @@ const state = {
   done: false, speeds: [], speed: "", written: {},
   // Moves being tried out from state.ply, one server answer per move. Null in the game itself.
   line: null, picked: null,
+  // The set of puzzles being solved, which takes over the board. Null otherwise.
+  puzzle: null,
 };
 const $ = id => document.getElementById(id);
 
@@ -726,7 +728,7 @@ function renderBoard(fen, lastMove, checkedKing) {
   if (state.flipped) squares.reverse();
 
   state.picked = null;
-  $("board").classList.toggle("playable", !!state.game);
+  $("board").classList.toggle("playable", !!(state.game || state.puzzle));
   const cells = [];
   for (const [rank, file, piece] of squares) {
     const name = "abcdefgh"[file] + (8 - rank);
@@ -850,6 +852,11 @@ function seatHtml(colour, game) {
 }
 
 function renderSeats() {
+  if (state.puzzle) {
+    $("seatTop").innerHTML = '<span class="muted">Puzzle from a real game</span>';
+    $("seatBottom").innerHTML = `<span class="name">You play ${solverColour()}</span>`;
+    return;
+  }
   if (!state.game) {
     $("seatTop").innerHTML = '<span class="muted">Board</span>';
     $("seatBottom").innerHTML = '<span class="muted">No game open</span>';
@@ -896,10 +903,11 @@ function renderMoves() {
 
 /* ---- trying out moves -------------------------------------------------- */
 const linePosition = () => state.line?.steps.at(-1);
-const shownFen = () => linePosition()?.fen ?? (state.ply ? state.moves[state.ply - 1].fen_after : START_FEN);
-const shownBest = () => linePosition() ? linePosition().best_move : state.moves[state.ply]?.best_uci;
+const shownFen = () => puzzlePosition()?.fen ?? linePosition()?.fen ?? (state.ply ? state.moves[state.ply - 1].fen_after : START_FEN);
+const shownBest = () => state.puzzle ? null : linePosition() ? linePosition().best_move : state.moves[state.ply]?.best_uci;
 
 function redraw() {
+  if (state.puzzle) return drawPuzzle();
   if (!linePosition()) return goTo(state.ply);
   const p = linePosition();
   renderBoard(p.fen, p.moves.at(-1), checkedKingSquare(p.fen, p.check));
@@ -910,6 +918,7 @@ function redraw() {
 }
 
 async function tryMove(uci) {
+  if (state.puzzle) return tryPuzzleMove(uci);
   if (state.line?.busy) return;
   const line = state.line ??= { steps: [], busy: false };
   line.busy = true;
@@ -936,6 +945,7 @@ async function tryMove(uci) {
 }
 
 function stepBack() {
+  if (state.puzzle) return;
   if (!linePosition()) return goTo(state.ply - 1);
   if (state.line.busy) return;
   state.line.steps.pop();
@@ -943,7 +953,8 @@ function stepBack() {
 }
 
 function pickSquare(el) {
-  if (!state.game || state.line?.busy || linePosition()?.over) return;
+  if (state.puzzle ? state.puzzle.busy || state.puzzle.done
+    : !state.game || state.line?.busy || linePosition()?.over) return;
   const { sq, piece } = el.dataset;
   const whiteToMove = shownFen().split(" ")[1] === "w";
   const movable = piece && (piece === piece.toUpperCase()) === whiteToMove;
@@ -973,7 +984,141 @@ function lineHtml() {
       <button data-ply-go="${state.ply}">Back to the game</button></div>`;
 }
 
+/* ---- puzzles -----------------------------------------------------------
+   Every position arrives worked out, so the page only compares moves. */
+const PUZZLE_GOAL = 5;
+const puzzleKey = theme => `puzzles:${state.jobId}:${theme}`;
+const puzzlesSolved = theme => +localStorage.getItem(puzzleKey(theme)) || 0;
+const currentPuzzle = () => state.puzzle?.items[state.puzzle.at];
+const puzzlePosition = () => state.puzzle && (state.puzzle.mate ?? currentPuzzle().positions[state.puzzle.index]);
+const solverColour = () => currentPuzzle().positions[0].fen.split(" ")[1] === "w" ? "White" : "Black";
+
+function fetchPuzzles(theme) {
+  return api(`/puzzles/${theme}${state.rating ? `?rating=${state.rating}` : ""}`);
+}
+
+async function startPuzzles({ theme, name }) {
+  const items = await fetchPuzzles(theme);
+  state.line = null;
+  state.puzzle = { theme, name, items, at: 0, wasFlipped: state.puzzle ? state.puzzle.wasFlipped : state.flipped };
+  selectTab("move");
+  showPuzzle();
+  showBoard();
+}
+
+function showPuzzle() {
+  Object.assign(state.puzzle, { index: 0, mate: null, done: false, busy: false, message: "" });
+  state.flipped = solverColour() === "Black";
+  renderSeats();
+  redraw();
+}
+
+async function nextPuzzle() {
+  const run = state.puzzle;
+  if (run.at + 1 >= run.items.length) {
+    run.busy = true;
+    try {
+      const more = await fetchPuzzles(run.theme);
+      if (state.puzzle !== run) return;
+      run.items.push(...more);
+    } catch (e) {
+      if (state.puzzle !== run) return;
+      run.busy = false;
+      run.message = e.message;
+      return redraw();
+    }
+  }
+  run.at++;
+  showPuzzle();
+}
+
+function drawPuzzle() {
+  const run = state.puzzle, p = puzzlePosition();
+  renderBoard(p.fen, p.move, checkedKingSquare(p.fen, p.check));
+  renderArrow(null);
+  setEvalBar(null, null);
+  $("boardCaption").textContent = run.message || `Find the best move for ${solverColour()}.`;
+  $("boardCaption").title = "";
+  $("plyLabel").textContent = `${puzzlesSolved(run.theme)} solved`;
+  if (state.tab === "move") renderMoveTab();
+}
+
+async function tryPuzzleMove(uci) {
+  const run = state.puzzle, puzzle = currentPuzzle();
+  const right = puzzle.solution[run.index].startsWith(uci);
+  const mate = Object.entries(puzzlePosition().mates).find(([move]) => move.startsWith(uci));
+  if (!right && !mate) {
+    run.message = "Not that one. Try again.";
+    return redraw();
+  }
+  if (right) run.index++;
+  else run.mate = { fen: mate[1], move: mate[0], check: true, mates: {} };
+  if (run.mate || run.index === puzzle.solution.length) {
+    run.done = true;
+    run.message = "Solved!";
+    localStorage.setItem(puzzleKey(run.theme), puzzlesSolved(run.theme) + 1);
+    return redraw();
+  }
+  run.busy = true;
+  run.message = "Good move.";
+  redraw();
+  await pause(600);
+  if (state.puzzle !== run || currentPuzzle() !== puzzle) return;
+  run.index++;
+  run.busy = false;
+  run.message = "Good move. What's next?";
+  redraw();
+}
+
+function closePuzzles() {
+  state.flipped = state.puzzle.wasFlipped;
+  state.puzzle = null;
+  renderSeats();
+}
+
+function puzzleHtml() {
+  const run = state.puzzle, solved = puzzlesSolved(run.theme), finished = solved >= PUZZLE_GOAL;
+  return `<div class="card rule">
+      <h4>${esc(run.name)}</h4>
+      <p>${finished ? `You've solved ${solved}. Your next step is unlocked.` : `${solved} of ${PUZZLE_GOAL} solved.`}</p>
+      <p class="muted">${esc(run.message) || `You play ${solverColour()}. Click a piece, then a square.`}</p>
+      ${run.done ? `<p><a style="color: var(--accent)" href="https://lichess.org/training/${esc(currentPuzzle().id)}" target="_blank" rel="noopener">See this puzzle on Lichess</a></p>` : ""}
+    </div>
+    <div class="actions">
+      <button id="nextPuzzle" class="${run.done && !finished ? "primary" : ""}">${run.done ? "Next puzzle" : "Skip this one"}</button>
+      <button id="leavePuzzles" class="${finished ? "primary" : ""}">Back to my coach</button></div>`;
+}
+
+/* The practice the coach's advice points to, and what waits behind it. */
+function practiceHtml(set) {
+  if (!set) return "";
+  const solved = puzzlesSolved(set.theme);
+  return `<p class="label">Practise it</p>
+    <div class="card"><h4>${esc(set.name)}</h4>
+      <p>${solved >= PUZZLE_GOAL ? `Done: you've solved ${solved}.` : `Solve ${PUZZLE_GOAL} puzzles before you move on. ${solved ? `${solved} done so far.` : "They come from real games and are free."}`}</p>
+      <div class="actions"><button id="startPuzzles">${solved >= PUZZLE_GOAL ? "Do more" : solved ? "Keep going" : "Start"}</button></div>
+    </div>`;
+}
+
+function wirePractice(set) {
+  const btn = $("startPuzzles");
+  if (!btn) return;
+  btn.onclick = async () => {
+    const label = btn.textContent;
+    btn.disabled = true; btn.innerHTML = busy("Getting puzzles…");
+    try { await startPuzzles(set); }
+    catch (e) {
+      btn.disabled = false; btn.textContent = label;
+      btn.closest(".card").querySelectorAll(".failure").forEach(el => el.remove());
+      btn.closest(".card").insertAdjacentHTML("beforeend", `<div class="failure">${errorHtml(e)}</div>`);
+      // Puzzles that can't be had must not keep the rest of the report locked.
+      if ($("nextStep")) { $("nextStep").hidden = false; $("nextStepLock").hidden = true; }
+    }
+  };
+}
+
 function goTo(ply) {
+  if (state.puzzle) closePuzzles();
   state.line = null;
   state.ply = Math.max(0, Math.min(ply, state.moves.length));
   const m = state.ply === 0 ? null : state.moves[state.ply - 1];
@@ -1081,6 +1226,12 @@ function gameStartHtml() {
 
 function renderMoveTab() {
   const body = $("tabBody");
+  if (state.puzzle) {
+    body.innerHTML = puzzleHtml();
+    $("nextPuzzle").onclick = nextPuzzle;
+    $("leavePuzzles").onclick = () => { goTo(state.ply); openTab("report"); };
+    return;
+  }
   if (!state.game) { body.innerHTML = welcomeHtml(); return; }
   if (linePosition()) {
     body.innerHTML = lineHtml();
@@ -1567,13 +1718,16 @@ async function loadReport(ask) {
     details("Time per move", clockTable(d.clock)) +
     details("Winning positions and missed chances", conversionHtml(d.conversion, d.missed_punishment));
   const [first, ...others] = f.weaknesses;
+  const locked = d.puzzles && others.length && puzzlesSolved(d.puzzles.theme) < PUZZLE_GOAL;
   renderReportTab(`
     <h3 class="headline">${rich(f.headline)}</h3>
     ${focusHtml(first)}
     ${f.drills.length ? `<p class="label">Your plan this week</p><ol class="steps">${f.drills.map(x => `<li>${rich(x)}</li>`).join("")}</ol>` : ""}
+    ${practiceHtml(d.puzzles)}
     ${f.strengths.length ? `<p class="label">What you already do well</p>${themes(f.strengths)}` : ""}
     <div style="margin-top:18px">
-      ${section("What to work on after that", themes(others))}
+      ${locked ? `<p class="muted" id="nextStepLock">What to work on after that unlocks when you've solved ${PUZZLE_GOAL} puzzles.</p>` : ""}
+      <div id="nextStep" ${locked ? "hidden" : ""}>${section("What to work on after that", themes(others))}</div>
       ${section("Your openings", `<p>${rich(f.openings)}</p>${exitNote}`)}
       ${section("Your use of time", `<p>${rich(f.clock)}</p>`)}
       ${section("Fast and slow games", timeControlHtml(f.by_time_control, d.by_time_control))}
@@ -1581,6 +1735,7 @@ async function loadReport(ask) {
       ${section("How the coach reached this", claimsHtml(f.claims))}
     </div>
     ${groundingHtml(d.grounding)}`);
+  wirePractice(d.puzzles);
 }
 
 /* ---- games ------------------------------------------------------------- */
@@ -1647,6 +1802,7 @@ async function openGame(gameId, ply) {
       }));
       // Show the board from the side the player actually had -- reading your own
       // game upside down is the small friction that makes a review feel wrong.
+      state.puzzle = null;
       state.flipped = d.game.user_color === "black";
       renderGames();
       renderSeats();
@@ -1974,10 +2130,12 @@ $("analyze").onclick = runAnalysis;
 $("username").onkeydown = e => { if (e.key === "Enter") runAnalysis(); };
 $("helpBtn").onclick = () => $("helpDialog").showModal();
 $("helpDialog").onclick = e => { if (e.target.closest("[data-close-help]")) $("helpDialog").close(); };
-$("first").onclick = () => goTo(0);
+// Stepping through the game waits while a puzzle has the board.
+const step = ply => { if (!state.puzzle) goTo(ply); };
+$("first").onclick = () => step(0);
 $("prev").onclick = stepBack;
-$("next").onclick = () => goTo(state.ply + 1);
-$("last").onclick = () => goTo(state.moves.length);
+$("next").onclick = () => step(state.ply + 1);
+$("last").onclick = () => step(state.moves.length);
 $("flip").onclick = () => { state.flipped = !state.flipped; renderSeats(); redraw(); };
 $("arrowToggle").onclick = () => {
   state.showArrow = !state.showArrow;
@@ -1988,9 +2146,9 @@ $("board").onclick = e => { const el = e.target.closest("[data-sq]"); if (el) pi
 document.onkeydown = e => {
   if (/INPUT|SELECT/.test(document.activeElement.tagName) || document.querySelector("dialog[open]")) return;
   if (e.key === "ArrowLeft") stepBack();
-  if (e.key === "ArrowRight") goTo(state.ply + 1);
-  if (e.key === "Home") goTo(0);
-  if (e.key === "End") goTo(state.moves.length);
+  if (e.key === "ArrowRight") step(state.ply + 1);
+  if (e.key === "Home") step(0);
+  if (e.key === "End") step(state.moves.length);
 };
 
 function selectTab(tab) {

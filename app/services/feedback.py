@@ -23,7 +23,7 @@ import chess
 from app.config import settings
 from app.db import get_db
 from app.schemas import GameFeedback, MoveFeedback, OpeningCoach, PlayerReport
-from app.services import cache, classify, evaluation, explorer, facts, insights, llm, position
+from app.services import cache, classify, evaluation, explorer, facts, insights, llm, position, puzzles
 from app.services import motifs, probes, tablebase
 from app.services import validate
 from app.services import jobs as jobs_service
@@ -1140,6 +1140,9 @@ async def build_report(
         "sessions": payload["sessions"],
         "endgame_technique": payload["endgame_technique"],
         "rates": payload["rates"],
+        # Chosen from the finished report and kept out of the payload, which would change
+        # the cache key and bill every saved report again.
+        "puzzles": puzzles.choose(feedback, payload["rates"], endgame_flips),
         "per_game": payload["per_game"],
         "games": index.scope(games),
         "feedback": feedback,

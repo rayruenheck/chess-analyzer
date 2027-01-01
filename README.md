@@ -176,6 +176,7 @@ GitHub runs them on every pull request and on `main` (`.github/workflows/tests.y
 | `tests/test_queue.py` | The analysis line: turns, one per person, and resuming after a restart |
 | `tests/test_hosting.py` | What changes on a public server: address, switched-off routes, start-up checks |
 | `tests/test_play.py` | Trying other moves from a game: legal moves only, promotion, mate and draws |
+| `tests/test_puzzles.py` | Picking a puzzle theme from a report, and preparing Lichess's puzzles for the board |
 | `tests/test_reports.py` | Background reports: shared while being written, never billed twice |
 | `tests/test_citations.py` | Game numbering, and resolving the model's `[G3#47]` tokens into links that cannot point at the wrong position |
 
@@ -319,6 +320,9 @@ sidebar.
 - `POST /feedback/game/{game_id}/play` -- plays other moves from a position in the game
   (`{"ply": 38, "moves": ["a7a8"]}`) and returns the new position, its evaluation and
   the best reply. Engine only.
+- `GET /puzzles/{theme}?rating=1500` -- real Lichess puzzles on one theme, such as
+  `rookEndgame`, with every position of the solution. A report's `puzzles` field names
+  the theme its advice points to.
 - `GET /feedback/game/{game_id}` -- reviews one game: aggregate stats plus an
   explanation of the 2 to 4 moments that teach the most. With `saved_only=true` it returns
   only a review that already exists, and otherwise a 503 instead of a charge.
