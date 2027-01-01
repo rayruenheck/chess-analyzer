@@ -4,22 +4,33 @@ Every analysis shares one pool of engines, so running them all at once only make
 everyone's slow. A few run at a time and the rest wait, oldest first.
 
 The line is the `jobs` table itself, so it survives a restart: whatever was running
-is put back and picks up where it left off, skipping games already finished. This
-assumes one server process per database; two would both resume the same jobs.
+is put back and picks up where it left off, skipping games already finished.
+
+Only one copy of the app works the line at a time: whoever holds the lease. Hosts
+start the new version before stopping the old one, and without this the new one would
+restart analyses the old one is still running. Any copy may add to the line.
 """
 
 import asyncio
 import logging
+import time
+import uuid
 
 from app.config import settings
 from app.db import get_db
 from app.services import jobs
+from app.services.stockfish import stockfish_engine
 
 logger = logging.getLogger(__name__)
 
 # A job that keeps being interrupted may be what is taking the server down.
 MAX_ATTEMPTS = 5
 RETRY_SECONDS = 5
+# A copy that dies without letting go blocks the line for at most this long.
+LEASE_SECONDS = 45
+RENEW_SECONDS = 15
+# How often idle workers look for jobs added by another copy.
+IDLE_SECONDS = 30
 
 
 class AlreadyActive(Exception):
@@ -40,24 +51,79 @@ class QueueFull(Exception):
 class AnalysisQueue:
     def __init__(self) -> None:
         self._workers: list[asyncio.Task] = []
+        self._holder = uuid.uuid4().hex
 
     async def start(self) -> None:
         # Created here, not in __init__, because they belong to the running loop.
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
         self._stranded: set[str] = set()
-        await self._recover()
-        self._workers = [
-            asyncio.create_task(self._work())
-            for _ in range(max(1, settings.analysis_concurrency))
-        ]
+        self._held_until = 0.0
+        self._busy = 0
+        await self._tend()
+        self._keeper = asyncio.create_task(self._keep())
 
     async def stop(self) -> None:
         """Stops mid-analysis. The jobs stay "running", which is what resumes them."""
+        self._keeper.cancel()
+        await asyncio.gather(self._keeper, return_exceptions=True)
+        await self._stop_workers()
+        # Let go, so the next copy starts at once instead of waiting the lease out.
+        try:
+            db = get_db()
+            await db.execute("DELETE FROM queue_lease WHERE holder = ?", (self._holder,))
+            await db.commit()
+        except Exception:
+            logger.exception("Could not release the analysis lease; it lapses by itself")
+
+    async def _stop_workers(self) -> None:
         for worker in self._workers:
             worker.cancel()
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers = []
+
+    async def _keep(self) -> None:
+        while True:
+            await asyncio.sleep(RENEW_SECONDS)
+            try:
+                await self._tend()
+            except Exception:
+                logger.exception("Could not renew the analysis lease")
+                # Nobody else can take it before it lapses, so keep working until then.
+                if self._workers and time.monotonic() >= self._held_until:
+                    await self._stop_workers()
+
+    async def _tend(self) -> None:
+        """Takes or renews the lease, and matches the workers to the outcome."""
+        asked = time.monotonic()
+        if not await self._take_lease():
+            if self._workers:
+                await self._stop_workers()
+            return
+        # Counted from before asking, and short by one renewal, to stop ahead of anyone.
+        self._held_until = asked + LEASE_SECONDS - RENEW_SECONDS
+        if not self._workers:
+            await self._recover()
+            self._workers = [
+                asyncio.create_task(self._work())
+                for _ in range(max(1, settings.analysis_concurrency))
+            ]
+
+    async def _take_lease(self) -> bool:
+        db = get_db()
+        # One statement, on the database's clock, so two copies cannot both win.
+        await db.execute(
+            "INSERT INTO queue_lease (id, holder, expires_at) "
+            "VALUES (1, ?, CAST(strftime('%s', 'now') AS INTEGER) + ?) "
+            "ON CONFLICT (id) DO UPDATE SET holder = excluded.holder, "
+            "expires_at = excluded.expires_at WHERE queue_lease.holder = excluded.holder "
+            "OR queue_lease.expires_at <= CAST(strftime('%s', 'now') AS INTEGER)",
+            (self._holder, LEASE_SECONDS),
+        )
+        await db.commit()
+        async with db.execute("SELECT holder FROM queue_lease WHERE id = 1") as cursor:
+            row = await cursor.fetchone()
+        return row is not None and row[0] == self._holder
 
     async def _recover(self) -> None:
         db = get_db()
@@ -127,9 +193,17 @@ class AnalysisQueue:
             try:
                 job = await self._claim()
                 if job is None:
-                    await self._wake.wait()
+                    try:
+                        await asyncio.wait_for(self._wake.wait(), IDLE_SECONDS)
+                    except TimeoutError:
+                        if not self._busy:
+                            await stockfish_engine.rest()
                     continue
-                await jobs.run_analysis_job(**job)
+                self._busy += 1
+                try:
+                    await jobs.run_analysis_job(**job)
+                finally:
+                    self._busy -= 1
             except Exception:
                 # run_analysis_job records its own failures, so this is the database
                 # not answering. Put the job back once it does.

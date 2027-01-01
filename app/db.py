@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at TEXT DEFAULT (datetime('now'))
 );
 
+-- The one copy of the app allowed to run queued analyses. See services.analysis_queue.
+CREATE TABLE IF NOT EXISTS queue_lease (
+    id INTEGER PRIMARY KEY,
+    holder TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS game_plies (
     job_id TEXT NOT NULL,
     game_id TEXT NOT NULL,

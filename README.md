@@ -79,9 +79,10 @@ then step through any game with an eval bar, a color-coded move list, and a writ
 review. `/docs` has the interactive Swagger UI.
 
 Analyses wait in line in the database, so a restart only interrupts them: they resume
-at the next start, skipping games already finished. Run **one server process per
-database**. Two sharing one would both resume the same jobs, which includes a test copy
-pointed at your live Turso database.
+at the next start, skipping games already finished. When several copies share one
+database, one of them runs the analyses at a time and another takes over within a minute
+if it stops. That includes your own computer: a local copy pointed at the live Turso
+database may pick up visitors' analyses.
 
 ### With Docker
 
@@ -104,7 +105,30 @@ proving the other one links it to the same user.
   one-time code into their profile's Location field and the public API confirms it.
   Chess.com can take up to 24 hours to show the change, so codes last three days.
 
-Set `PUBLIC_URL` when hosting, so login redirects use the real address.
+Set `PUBLIC_URL` when hosting, so login redirects use the real address. Railway's own
+address is picked up by itself.
+
+## Hosting on Railway
+
+Railway builds the `Dockerfile` as it is. In a new project, deploy this GitHub repo, then:
+
+1. **Variables:** copy these from your `.env`: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`,
+   `LICHESS_TOKEN`, `KEY_ENCRYPTION_SECRET`. The secret must be the same one, or saved
+   Claude keys become unreadable. To use a key of your own, add `ANTHROPIC_API_KEY` and
+   `SERVER_KEY_ACCOUNTS` too. Also add `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` = `30`, so an
+   old version can hand over its analyses. Leave out `STOCKFISH_PATH` and `PORT`.
+2. **Settings > Networking:** generate a domain. Redeploy once, so the app learns its
+   address. With a domain of your own, set `PUBLIC_URL` to it.
+3. **Settings > Deploy:** set the healthcheck path to `/health`, keep one replica, and
+   leave Serverless off, because sleeping would stop analyses.
+4. **Usage limits:** set a spending limit on the account.
+
+The app refuses to start there without the Turso settings, because anything saved inside
+the container is lost on the next deploy. `STOCKFISH_WORKERS` (2) is how many processors
+an analysis can use; raising it is faster and costs more.
+
+On a public address the raw `/analysis`, `/explorer`, `/games`, `/lichess` and
+`/chesscom` routes are switched off. The page does not use them.
 
 ## Claude API keys
 
@@ -133,7 +157,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-268 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+281 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
@@ -147,6 +171,7 @@ model without being stubbed fails as a recognisable 503 rather than quietly bill
 | `tests/test_analysis.py` | The deterministic layers — severity, phase, timing, openings, conversion, platform parsing |
 | `tests/test_llm.py` | Caching, cache-key invalidation, and turning model failures into actionable errors |
 | `tests/test_queue.py` | The analysis line: turns, one per person, and resuming after a restart |
+| `tests/test_hosting.py` | What changes on a public server: address, switched-off routes, start-up checks |
 | `tests/test_reports.py` | Background reports: shared while being written, never billed twice |
 | `tests/test_citations.py` | Game numbering, and resolving the model's `[G3#47]` tokens into links that cannot point at the wrong position |
 
