@@ -328,10 +328,15 @@
 
   /* ---- account ---------------------------------------------------------- */
   #accountDialog {
-    width: min(440px, calc(100vw - 32px)); padding: 20px; color: var(--ink);
+    width: min(440px, calc(100vw - 32px)); padding: 0 20px 20px; color: var(--ink);
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   }
   #accountDialog::backdrop { background: rgba(0, 0, 0, .6); }
+  #accountDialog header {
+    position: sticky; top: 0; z-index: 1; padding: 14px 0 10px; border: 0; background: var(--panel);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  #accountDialog header button { width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1; }
   #accountDialog h2 { font-size: 16px; }
   #accountDialog p { margin: 8px 0; color: var(--ink-2); }
   #accountDialog .acct { padding: 14px 0; border-top: 1px solid var(--line); }
@@ -1228,7 +1233,8 @@ function claudeKeySection() {
 
 function renderAccount(message, isError) {
   $("accountDialog").innerHTML = `
-    <h2 id="accountTitle">${account.logged_in ? "Your accounts" : "Log in"}</h2>
+    <header><h2 id="accountTitle">${account.logged_in ? "Your accounts" : "Log in"}</h2>
+      <button data-act="close" aria-label="Close" title="Close">×</button></header>
     <p role="status" class="${isError ? "err" : ""}">${esc(message || "")}</p>
     ${accountSection("lichess")}${accountSection("chesscom")}${claudeKeySection()}
     <div class="row">${account.logged_in ? '<button data-act="logout">Log out</button>' : ""}
@@ -1311,6 +1317,18 @@ $("accountDialog").onclick = e => {
   const btn = e.target.closest("[data-act]");
   if (btn) accountAction(btn, () => ACCOUNT_ACTIONS[btn.dataset.act](btn));
 };
+/* Clicking outside closes it. The press must start outside too, so that dragging to
+   select text in a field and letting go past the edge does not. */
+function outsideDialog(e) {
+  const box = $("accountDialog").getBoundingClientRect();
+  return e.target === $("accountDialog") &&
+    (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+}
+let pressedOutside = false;
+$("accountDialog").addEventListener("pointerdown", e => { pressedOutside = outsideDialog(e); });
+$("accountDialog").addEventListener("click", e => {
+  if (pressedOutside && outsideDialog(e)) $("accountDialog").close();
+});
 $("accountDialog").onsubmit = e => {
   e.preventDefault();
   const form = e.target;
