@@ -52,8 +52,23 @@
   button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
   .spacer { flex: 1; }
   #status { color: var(--ink-2); font-size: 13px; }
-  /* Determinate progress: the job reports games_done/games_total, so this is a
-     real fraction rather than a spinner that says only "something is happening". */
+  /* Determinate progress: the job reports games_done/games_total, so the bar and the
+     ring show a real fraction. The spinner is for waits with nothing to count. */
+  .spin, .ring {
+    display: inline-block; flex: none; width: 1em; height: 1em; border-radius: 50%;
+    vertical-align: -.14em; margin-right: 7px;
+  }
+  .spin { border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+  .ring {
+    width: 18px; height: 18px; vertical-align: -4px;
+    background: conic-gradient(var(--accent) calc(var(--done) * 1%), var(--line) 0);
+    -webkit-mask: radial-gradient(closest-side, transparent 64%, #000 68%);
+    mask: radial-gradient(closest-side, transparent 64%, #000 68%);
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: pulse 2s ease-in-out infinite; } }
+  button:disabled:has(.spin) { opacity: .8; }
   #progress { height: 2px; background: transparent; }
   #progressBar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 
@@ -85,7 +100,9 @@
   }
   .game:hover { background: var(--raised); }
   .game.active { background: #262b3d; border-left-color: var(--accent); }
-  .game.pending { opacity: .45; cursor: default; }
+  .game.pending { cursor: default; }
+  .game.pending > :not(:has(.spin)) { opacity: .45; }
+  .gnum .spin { margin: 0; color: var(--accent); }
   .game.pending:hover { background: transparent; }
   /* The number is the anchor between the sidebar, the AI's prose, and the
      citation links -- "Game 3" everywhere means this row. */
@@ -433,6 +450,17 @@ async function api(path, options) {
 
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
 
+/* A spinner beside what is being waited for. `text` is trusted markup. */
+function busy(text) { return `<span class="spin" aria-hidden="true"></span>${text}`; }
+
+/* Redrawing identical markup would restart its spinner on every poll. */
+function setHtml(el, html) {
+  if (el.dataset.html === html && el.childNodes.length) return false;
+  el.innerHTML = html;
+  el.dataset.html = html;
+  return true;
+}
+
 /* 503 is always a Claude key that is missing, rejected or out of credit, which the
    account window is where to fix. */
 function errorHtml(e) {
@@ -703,7 +731,7 @@ function renderMoveTab() {
   body.innerHTML = facts + '<button id="explainBtn" class="primary">Explain this move</button>';
   $("explainBtn").onclick = async () => {
     const btn = $("explainBtn");
-    btn.disabled = true; btn.textContent = "Thinking…";
+    btn.disabled = true; btn.innerHTML = busy("Thinking…");
     try {
       const res = await api("/feedback/move", {
         method: "POST",
@@ -904,7 +932,7 @@ function groundingHtml(g) {
 /* ---- tab loaders ------------------------------------------------------- */
 async function loadGameReview() {
   if (!state.gameId) return renderTab('<span class="muted">Pick a game first.</span>');
-  renderTab('<span class="muted">Reviewing…</span>');
+  renderTab(`<span class="muted">${busy("Reviewing…")}</span>`);
   try {
     const d = await api(`/feedback/game/${state.gameId}`);
     setCites(d.citations);
@@ -927,6 +955,7 @@ async function loadGameReview() {
 
 async function loadOpenings() {
   if (!state.jobId) return renderTab('<span class="muted">Run an analysis first.</span>');
+  renderTab(`<span class="muted">${busy("Loading openings…")}</span>`);
   try {
     const list = await api(`/feedback/openings/${state.jobId}`);
     if (!list.length) return renderTab('<span class="muted">No openings identified yet.</span>');
@@ -947,7 +976,7 @@ async function loadOpenings() {
 }
 
 async function coachOpening(o, btn) {
-  btn.disabled = true; btn.textContent = "Thinking…";
+  btn.disabled = true; btn.innerHTML = busy("Thinking…");
   try {
     const q = `name=${encodeURIComponent(o.opening)}&colour=${encodeURIComponent(o.colour)}`;
     const d = await api(`/feedback/opening/${state.jobId}?${q}`);
@@ -993,7 +1022,7 @@ function wireGameNumberLinks() {
 
 async function loadReport() {
   if (!state.jobId) return renderTab('<span class="muted">Run an analysis first.</span>');
-  renderTab('<span class="muted">Reading your games… this one takes a moment.</span>');
+  renderTab(`<span class="muted">${busy("Reading your games… this one takes a moment.")}</span>`);
   try {
     const speed = $("speedFilter").value;
     const d = await api(`/feedback/report/${state.jobId}${speed ? "?speed=" + encodeURIComponent(speed) : ""}`);
@@ -1025,27 +1054,32 @@ async function loadReport() {
 /* ---- games ------------------------------------------------------------- */
 function renderGames() {
   const list = $("gameList");
-  if (!state.games.length) { list.innerHTML = '<div style="padding:14px" class="muted">No games found.</div>'; return; }
+  if (!state.games.length) {
+    $("gameCount").textContent = "";
+    setHtml(list, `<div style="padding:14px" class="muted">${state.running ? busy("Finding games…") : "No games found."}</div>`);
+    return;
+  }
   const done = state.games.filter(g => g.analyzed).length;
   $("gameCount").textContent = `${done}/${state.games.length}`;
 
-  list.innerHTML = state.games.map(g => {
+  const changed = setHtml(list, state.games.map(g => {
     const chip = g.user_score === 1 ? ["w", "W"] : g.user_score === 0 ? ["l", "L"] : ["d", "D"];
     return `<div class="game${g.analyzed ? "" : " pending"}${state.gameId === g.game_id ? " active" : ""}"
                  data-id="${esc(g.game_id)}">
-      <span class="gnum">${g.number}</span>
+      <span class="gnum">${!g.analyzed && state.running ? busy("") : g.number}</span>
       <div class="gtop">
         <span class="chip ${chip[0]}">${chip[1]}</span>
         <span class="who">${esc(g.opponent || "?")}${g.opponent_rating ? " " + esc(g.opponent_rating) : ""}</span>
       </div>
       <div class="gmeta">
-        ${g.analyzed ? "" : "<span>analyzing…</span>"}
+        ${g.analyzed ? "" : `<span>${state.running ? "analyzing…" : "not finished"}</span>`}
         ${g.speed ? `<span>${esc(g.speed)}</span>` : ""}
         ${g.opening_family ? `<span class="opening">${esc(g.opening_family)}</span>` : ""}
         ${g.played_at ? `<span class="when">${esc(g.played_at.slice(0, 10))}</span>` : ""}
       </div>
     </div>`;
-  }).join("");
+  }).join(""));
+  if (!changed) return;
 
   list.querySelectorAll(".game:not(.pending)").forEach(el => {
     el.onclick = () => openGame(el.dataset.id, 0);
@@ -1102,7 +1136,7 @@ async function runAnalysis() {
   const username = $("username").value.trim();
   if (!username) return;
   $("analyze").disabled = true;
-  $("status").textContent = "queued…";
+  setHtml($("status"), busy("Starting…"));
   try {
     const { job_id } = await api("/jobs/analyze", {
       method: "POST",
@@ -1112,17 +1146,22 @@ async function runAnalysis() {
       }),
     });
     state.jobId = job_id;
-    await pollJob();
+    while (await pollJob()) await new Promise(next => setTimeout(next, 2000));
   } catch (e) {
-    $("status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
-    $("analyze").disabled = false;
+    setHtml($("status"), `<span class="err">${esc(e.message)}</span>`);
+    if (state.running) { state.running = false; renderGames(); }
   }
+  $("analyze").disabled = false;
 }
 
+/* Shows where the job is, and says whether it is still going. */
 async function pollJob() {
   const job = await api(`/jobs/${state.jobId}`);
-  $("status").textContent = job.status === "done"
-    ? `${job.games_done} games analyzed` : `${job.status} — ${job.games_done}/${job.games_total || "?"}`;
+  state.running = job.status === "running" || job.status === "queued";
+  setHtml($("status"), !state.running ? `${job.games_done} games analyzed`
+    : !job.games_total ? busy("Finding games…")
+    : `<span class="ring" style="--done:${100 * job.games_done / job.games_total}" aria-hidden="true"></span>` +
+      `${job.games_done} of ${job.games_total} games analyzed`);
   $("progressBar").style.width =
     job.games_total ? (100 * job.games_done / job.games_total) + "%" : "0";
   // games rows are written before their plies are walked, so poll them every tick
@@ -1132,17 +1171,13 @@ async function pollJob() {
   // full-price call on partial data.
   $("reportBtn").disabled = job.status !== "done";
   $("reportBtn").title = job.status === "done" ? "" : "Available when analysis finishes";
-  if (job.status === "running" || job.status === "queued") {
-    setTimeout(pollJob, 2000);
-  } else {
-    $("analyze").disabled = false;
-    if (job.status === "done") {
-      setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
-      // Your own games join the rest of your saved ones.
-      if (isMine(job.platform, job.username)) await openSaved(job.platform).catch(() => {});
-    }
-    if (job.status === "error") $("status").innerHTML = `<span class="err">${esc(job.error)}</span>`;
+  if (job.status === "done") {
+    setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
+    // Your own games join the rest of your saved ones.
+    if (isMine(job.platform, job.username)) await openSaved(job.platform).catch(() => {});
   }
+  if (job.status === "error") setHtml($("status"), `<span class="err">${esc(job.error)}</span>`);
+  return state.running;
 }
 
 /* ---- account -----------------------------------------------------------
@@ -1291,7 +1326,7 @@ async function openSaved(platform) {
   $("username").value = account.accounts[platform];
   $("reportBtn").disabled = false;
   $("reportBtn").title = games.length > 100 ? "Covers your 100 most recent games" : "";
-  $("status").textContent = `${games.length} saved ${PLATFORM_NAMES[platform]} game${games.length === 1 ? "" : "s"}`;
+  setHtml($("status"), `${games.length} saved ${PLATFORM_NAMES[platform]} game${games.length === 1 ? "" : "s"}`);
   return true;
 }
 
@@ -1301,9 +1336,10 @@ function isMine(platform, username) {
 
 async function accountAction(btn, run) {
   btn.disabled = true;
+  btn.insertAdjacentHTML("afterbegin", busy(""));
   try {
     const message = await run();
-    if (message === undefined) { btn.disabled = false; return; }
+    if (message === undefined) { btn.disabled = false; btn.querySelector(".spin")?.remove(); return; }
     await refreshAccount();
     renderAccount(message);
   } catch (e) {
