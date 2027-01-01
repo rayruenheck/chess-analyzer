@@ -1037,7 +1037,10 @@ function renderGames() {
 }
 
 async function loadGames() {
-  const games = await api(`/feedback/games/${state.jobId}`);
+  showGames(await api(`/feedback/games/${state.jobId}`));
+}
+
+function showGames(games) {
   state.games = games;
   if (games.length) state.rating = games[0].user_rating;
 
@@ -1117,7 +1120,11 @@ async function pollJob() {
     setTimeout(pollJob, 2000);
   } else {
     $("analyze").disabled = false;
-    if (job.status === "done") setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
+    if (job.status === "done") {
+      setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
+      // Your own games join the rest of your saved ones.
+      if (isMine(job.platform, job.username)) await openSaved(job.platform).catch(() => {});
+    }
     if (job.status === "error") $("status").innerHTML = `<span class="err">${esc(job.error)}</span>`;
   }
 }
@@ -1149,7 +1156,8 @@ function accountSection(platform) {
   if (username) {
     return `<div class="acct"><h3>${name}</h3><div class="row">
       <span style="flex:1">${esc(username)}</span>
-      <button class="primary" data-act="mine" data-platform="${platform}">Analyze my games</button>
+      <button class="primary" data-act="saved" data-platform="${platform}">Saved games</button>
+      <button data-act="mine" data-platform="${platform}">Analyze latest</button>
       ${Object.keys(account.accounts).length > 1
         ? `<button data-act="unlink" data-platform="${platform}">Unlink</button>` : ""}
     </div></div>`;
@@ -1196,6 +1204,13 @@ function renderAccount(message, isError) {
 
 const ACCOUNT_ACTIONS = {
   close: () => $("accountDialog").close(),
+  saved: async btn => {
+    if ($("analyze").disabled) throw new Error("Wait for the current analysis to finish first.");
+    if (!await openSaved(btn.dataset.platform)) {
+      return `No saved ${PLATFORM_NAMES[btn.dataset.platform]} games yet. Analyze your latest games to add some.`;
+    }
+    $("accountDialog").close();
+  },
   lichess: () => { location.href = "/auth/lichess/start"; },
   mine: btn => {
     $("platform").value = btn.dataset.platform;
@@ -1220,6 +1235,26 @@ const ACCOUNT_ACTIONS = {
   },
   logout: async () => { await api("/auth/logout", { method: "POST" }); return "You're logged out."; },
 };
+
+/* Every analyzed game for one of your linked accounts, across all past runs. The
+   server treats it as a finished job, so openings and the report work on it too. */
+async function openSaved(platform) {
+  const jobId = `saved:${platform}`;
+  const games = await api(`/feedback/games/${jobId}`);
+  if (!games.length) return false;
+  state.jobId = jobId;
+  showGames(games);
+  $("platform").value = platform;
+  $("username").value = account.accounts[platform];
+  $("reportBtn").disabled = false;
+  $("reportBtn").title = games.length > 100 ? "Covers your 100 most recent games" : "";
+  $("status").textContent = `${games.length} saved ${PLATFORM_NAMES[platform]} game${games.length === 1 ? "" : "s"}`;
+  return true;
+}
+
+function isMine(platform, username) {
+  return (account.accounts[platform] || "").toLowerCase() === username.toLowerCase();
+}
 
 async function accountAction(btn, run) {
   btn.disabled = true;
@@ -1259,6 +1294,11 @@ async function startAccount() {
   if (result) {
     renderAccount(LOGIN_RESULTS[result] || LOGIN_RESULTS.failed, result !== "ok");
     $("accountDialog").showModal();
+  }
+  for (const platform of Object.keys(account.accounts)) {
+    // Not if an analysis was started while this was loading.
+    if (state.jobId) break;
+    if (await openSaved(platform).catch(() => false)) break;
   }
 }
 startAccount();

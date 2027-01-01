@@ -11,7 +11,7 @@ import secrets
 import time
 import uuid
 
-from app.db import get_db
+from app.db import get_db, write_batch
 
 SESSION_SECONDS = 30 * 24 * 3600
 
@@ -134,23 +134,28 @@ async def sign_in_or_link(
         # all it holds, since there is no right answer for a second linked account.
         if len(await linked_accounts(owner)) > 1:
             raise AccountConflict("linked_elsewhere")
-        await db.execute(
-            "UPDATE linked_accounts SET user_id = ?, username = ? "
-            "WHERE platform = ? AND platform_id = ?",
-            (user_id, username, platform, platform_id),
-        )
-        await db.execute("DELETE FROM sessions WHERE user_id = ?", (owner,))
-        await db.execute("DELETE FROM users WHERE user_id = ?", (owner,))
+        writes = [
+            (
+                "UPDATE linked_accounts SET user_id = ?, username = ? "
+                "WHERE platform = ? AND platform_id = ?",
+                (user_id, username, platform, platform_id),
+            ),
+            ("DELETE FROM sessions WHERE user_id = ?", (owner,)),
+            ("DELETE FROM users WHERE user_id = ?", (owner,)),
+        ]
     else:
+        writes = []
         if user_id is None:
             user_id = str(uuid.uuid4())
-            await db.execute("INSERT INTO users (user_id) VALUES (?)", (user_id,))
-        await db.execute(
-            "INSERT INTO linked_accounts (platform, platform_id, username, user_id) "
-            "VALUES (?, ?, ?, ?)",
-            (platform, platform_id, username, user_id),
+            writes.append(("INSERT INTO users (user_id) VALUES (?)", (user_id,)))
+        writes.append(
+            (
+                "INSERT INTO linked_accounts (platform, platform_id, username, user_id) "
+                "VALUES (?, ?, ?, ?)",
+                (platform, platform_id, username, user_id),
+            )
         )
-    await db.commit()
+    await write_batch(writes)
     return user_id
 
 

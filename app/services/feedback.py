@@ -43,6 +43,9 @@ MOMENT_FLOOR_WIN_PCT = 5.0
 # When nothing clears the floor the game was played well, and saying so is a real
 # review -- but a couple of near misses still give the praise something to sit on.
 MOMENTS_IN_A_CLEAN_GAME = 3
+# Saved games pile up without limit, and a report's cost grows with them. The newest
+# hundred matches the most one analysis can cover, and says more about current habits.
+REPORT_GAMES = 100
 # How many worst-moments each time-control breakdown carries.
 CRITICAL_MOMENTS_PER_SPEED = 4
 
@@ -137,17 +140,23 @@ async def get_game(game_id: str) -> dict | None:
 
 
 async def list_games(job_id: str) -> list[dict]:
-    """Every game in a job, newest first, numbered.
+    """Every game in a job or a player's saved games, newest first, numbered.
 
     The `number` is the one the player sees everywhere -- the sidebar row, the
     "Game 3" in the coaching prose, the citation link. It is assigned here, over
     the whole job and before any filtering, so a report narrowed to one time
     control still refers to games by the same numbers as the sidebar.
     """
+    if library := jobs_service.parse_library_id(job_id):
+        where = "platform = ? AND username = ? COLLATE NOCASE AND analyzed = 1"
+        args = library
+    else:
+        where = "game_id IN (SELECT game_id FROM job_games WHERE job_id = ?)"
+        args = (job_id,)
     db = get_db()
     async with db.execute(
-        f"SELECT {', '.join(GAME_FIELDS)} FROM games WHERE job_id = ? ORDER BY played_at DESC",
-        (job_id,),
+        f"SELECT {', '.join(GAME_FIELDS)} FROM games WHERE {where} ORDER BY played_at DESC",
+        args,
     ) as cursor:
         rows = await cursor.fetchall()
 
@@ -909,6 +918,7 @@ async def build_report(
         games = [g for g in games if g["speed"] == speed]
         if not games:
             raise LookupError(f"Job {job_id} has no analyzed {speed} games.")
+    games = games[:REPORT_GAMES]
     if not games:
         raise LookupError(
             f"No analyzed games for job {job_id}. Jobs created before the games table "

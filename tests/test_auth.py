@@ -222,3 +222,24 @@ async def test_fetch_identity_sends_the_verifier_and_revokes_the_token(monkeypat
         "id": "ray", "username": "Ray",
     }
     assert seen == [("POST", "/api/token"), ("GET", "/api/account"), ("DELETE", "/api/token")]
+
+
+def test_saved_games_belong_to_the_logged_in_user(client, lichess, seed):
+    seed()
+    assert client.get("/feedback/games/saved:chesscom").status_code == 401
+    assert client.get("/feedback/games/library:chesscom:tester").status_code == 404
+
+    lichess_login(client)
+    assert client.get("/feedback/games/saved:chesscom").status_code == 404
+    with sqlite3.connect(settings.db_path) as connection:
+        connection.execute("UPDATE linked_accounts SET platform = 'chesscom', username = 'Tester'")
+    assert len(client.get("/feedback/games/saved:chesscom").json()) == 2
+    assert client.get("/feedback/openings/saved:chesscom").json()
+
+
+def test_report_works_on_saved_games(client, lichess, seed, with_api_key, stub_llm, stub_explorer):
+    seed()
+    lichess_login(client)
+    with sqlite3.connect(settings.db_path) as connection:
+        connection.execute("UPDATE linked_accounts SET platform = 'chesscom', username = 'tester'")
+    assert client.get("/feedback/report/saved:chesscom").status_code == 200

@@ -105,6 +105,16 @@ proving the other one links it to the same user.
 
 Set `PUBLIC_URL` when hosting, so login redirects use the real address.
 
+## Saved games and the hosted database
+
+Every analyzed game for a linked account is kept, and loads on login. Openings and
+the report work across all of them; the report covers the latest 100. Games already
+analyzed at the current depth are skipped on later runs.
+
+Data goes to `data/chess_analyzer.db` by default. To host it, create a free
+[Turso](https://turso.tech) database and set `TURSO_DATABASE_URL` and
+`TURSO_AUTH_TOKEN`. Every copy of the app with those set shares the same live data.
+
 ## Tests
 
 ```bash
@@ -112,7 +122,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-182 tests, about 9 seconds, and safe to run at any time: **no test reaches the network or
+216 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`

@@ -1,11 +1,33 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.services import feedback
+from app.routers.auth import current_user
+from app.services import accounts, feedback
 from app.services.feedback import AnalysisIncomplete
+from app.services.jobs import LIBRARY_PREFIX, library_id
 from app.services.llm import LLMUnavailable
 
 router = APIRouter(prefix="/feedback", tags=["feedback"])
+
+
+SAVED_PREFIX = "saved:"
+
+
+async def job_or_saved(job_id: str, request: Request) -> str:
+    """Lets "saved:lichess" stand in for a job: the caller's own saved games."""
+    if job_id.startswith(LIBRARY_PREFIX):
+        raise HTTPException(status_code=404, detail="No such job.")
+    if not job_id.startswith(SAVED_PREFIX):
+        return job_id
+
+    user_id = await current_user(request)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Log in to see your saved games.")
+    platform = job_id[len(SAVED_PREFIX):]
+    username = (await accounts.linked_accounts(user_id)).get(platform)
+    if username is None:
+        raise HTTPException(status_code=404, detail="That account isn't linked.")
+    return library_id(platform, username)
 
 
 class MoveFeedbackRequest(BaseModel):
@@ -30,7 +52,7 @@ def _upstream(exc: RuntimeError) -> HTTPException:
 
 
 @router.get("/games/{job_id}")
-async def list_analyzed_games(job_id: str):
+async def list_analyzed_games(job_id: str = Depends(job_or_saved)):
     """The games a job analyzed, with the colour the player had. Drives the UI list."""
     return await feedback.list_games(job_id)
 
@@ -75,15 +97,15 @@ async def explain_game(game_id: str, depth: int | None = None, refresh: bool = F
 
 
 @router.get("/openings/{job_id}")
-async def list_openings(job_id: str):
+async def list_openings(job_id: str = Depends(job_or_saved)):
     """Opening families in a job with the player's score in each. No model call."""
     return await feedback.list_openings(job_id)
 
 
 @router.get("/opening/{job_id}")
 async def coach_opening(
-    job_id: str,
     name: str,
+    job_id: str = Depends(job_or_saved),
     colour: str | None = None,
     depth: int | None = None,
     refresh: bool = False,
@@ -106,7 +128,7 @@ async def coach_opening(
 
 @router.get("/report/{job_id}")
 async def player_report(
-    job_id: str,
+    job_id: str = Depends(job_or_saved),
     depth: int | None = None,
     refresh: bool = False,
     speed: str | None = None,

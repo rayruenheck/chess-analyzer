@@ -72,6 +72,13 @@ def stub_probes(monkeypatch):
     monkeypatch.setattr(probes, "probe", no_probe)
 
 
+@pytest.fixture(autouse=True)
+def no_hosted_db(monkeypatch):
+    """Settings reads .env, which may point at the live database. Tests never may."""
+    monkeypatch.setattr(settings, "turso_database_url", "")
+    monkeypatch.setattr(settings, "turso_auth_token", "")
+
+
 @pytest.fixture
 def db_path(tmp_path, monkeypatch):
     path = tmp_path / "test.db"
@@ -230,6 +237,11 @@ def seed(client):
                     f"2026-01-0{index + 1}T12:00:00+00:00",
                     1 if analyzed else 0,
                 ),
+            )
+
+            connection.execute(
+                "INSERT OR REPLACE INTO job_games (job_id, game_id) VALUES (?, ?)",
+                (job_id, game_id),
             )
 
             plies = [

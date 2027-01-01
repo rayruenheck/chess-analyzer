@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     stockfish_hash_mb: int = 128
 
     db_path: str = "data/chess_analyzer.db"
+    # Hosted database. When the URL is set it is used instead of db_path.
+    turso_database_url: str = ""
+    turso_auth_token: str = ""
 
     lichess_token: str = ""
     lichess_base_url: str = "https://lichess.org"

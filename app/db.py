@@ -2,9 +2,10 @@ from pathlib import Path
 
 import aiosqlite
 
+from app.clients.turso import TursoConnection
 from app.config import settings
 
-_connection: aiosqlite.Connection | None = None
+_connection: aiosqlite.Connection | TursoConnection | None = None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS evaluations (
@@ -109,6 +110,15 @@ CREATE TABLE IF NOT EXISTS games (
 );
 
 CREATE INDEX IF NOT EXISTS games_job_idx ON games (job_id);
+CREATE INDEX IF NOT EXISTS games_player_idx ON games (platform, username COLLATE NOCASE);
+
+-- Which games each job covered. games.job_id only names the job that first analyzed
+-- a game; later jobs reuse that work, and must not take the game away from it.
+CREATE TABLE IF NOT EXISTS job_games (
+    job_id TEXT NOT NULL,
+    game_id TEXT NOT NULL,
+    PRIMARY KEY (job_id, game_id)
+);
 
 CREATE TABLE IF NOT EXISTS llm_feedback (
     cache_key TEXT PRIMARY KEY,
@@ -197,13 +207,37 @@ async def _migrate(connection: aiosqlite.Connection) -> None:
         "UPDATE games SET analyzed = 1 "
         "WHERE analyzed = 0 AND job_id IN (SELECT job_id FROM jobs WHERE status = 'done')"
     )
+
+    # Game ids gained a "~player" suffix (see services.games.stored_game_id), and
+    # jobs gained an explicit game list. Plies go first: they find the player
+    # through the old id.
+    await connection.execute(
+        "UPDATE game_plies SET game_id = game_id || '~' || "
+        "(SELECT lower(g.username) FROM games g WHERE g.game_id = game_plies.game_id) "
+        "WHERE instr(game_id, '~') = 0 "
+        "AND EXISTS (SELECT 1 FROM games g WHERE g.game_id = game_plies.game_id)"
+    )
+    await connection.execute(
+        "UPDATE games SET game_id = game_id || '~' || lower(username) "
+        "WHERE instr(game_id, '~') = 0"
+    )
+    await connection.execute(
+        "INSERT OR IGNORE INTO job_games (job_id, game_id) SELECT job_id, game_id FROM games"
+    )
     await connection.commit()
+
+
+def _open_turso() -> TursoConnection:
+    return TursoConnection(settings.turso_database_url, settings.turso_auth_token)
 
 
 async def init_db() -> None:
     global _connection
-    Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
-    _connection = await aiosqlite.connect(settings.db_path)
+    if settings.turso_database_url:
+        _connection = _open_turso()
+    else:
+        Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
+        _connection = await aiosqlite.connect(settings.db_path)
     await _connection.executescript(SCHEMA)
     await _connection.commit()
     await _migrate(_connection)
@@ -216,7 +250,22 @@ async def close_db() -> None:
         _connection = None
 
 
-def get_db() -> aiosqlite.Connection:
+def get_db() -> aiosqlite.Connection | TursoConnection:
     if _connection is None:
         raise RuntimeError("Database not initialized; call init_db() first")
     return _connection
+
+
+async def write_batch(statements: list[tuple[str, tuple]]) -> None:
+    """Writes that belong together: all or none, and one round trip when hosted."""
+    db = get_db()
+    if isinstance(db, TursoConnection):
+        await db.batch(statements)
+        return
+    try:
+        for sql, args in statements:
+            await db.execute(sql, args)
+    except Exception:
+        await db.rollback()
+        raise
+    await db.commit()
