@@ -120,7 +120,8 @@ Railway builds the `Dockerfile` as it is. In a new project, deploy this GitHub r
 2. **Settings > Networking:** generate a domain. Redeploy once, so the app learns its
    address. With a domain of your own, set `PUBLIC_URL` to it.
 3. **Settings > Deploy:** set the healthcheck path to `/health`, keep one replica, and
-   leave Serverless off, because sleeping would stop analyses.
+   leave Serverless off, because sleeping would stop analyses. Turn on **Wait for CI**,
+   so a version that fails its tests is never deployed.
 4. **Usage limits:** set a spending limit on the account.
 
 The app refuses to start there without the Turso settings, because anything saved inside
@@ -163,6 +164,8 @@ every platform and explorer call is stubbed (rate limits and flakiness), Stockfi
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
 fixture deliberately runs with no API key configured, so an endpoint that reaches the
 model without being stubbed fails as a recognisable 503 rather than quietly billing.
+
+GitHub runs them on every pull request and on `main` (`.github/workflows/tests.yml`).
 
 | File | Covers |
 | --- | --- |
