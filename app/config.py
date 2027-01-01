@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     chesscom_base_url: str = "https://api.chess.com/pub"
     chesscom_user_agent: str = "chess-analyzer-app"
 
+    # Lichess login needs no registration; this only names the app to its users.
+    lichess_client_id: str = "chess-analyzer-app"
+    # The address users visit, e.g. https://chess.example.com. Login redirects are
+    # built from it. Empty means "whatever host the request came in on", which is
+    # right locally; set it when hosted, where a proxy can hide the real address.
+    public_url: str = ""
+
     # Claude writes the coaching prose. It never evaluates positions -- Stockfish is
     # the source of truth, and the model only explains numbers it is handed.
     anthropic_api_key: str = ""

@@ -91,6 +91,20 @@ docker compose up -d --build
 Open http://127.0.0.1:8080/. The image brings its own Stockfish, so `STOCKFISH_PATH`
 in `.env` is ignored, and the database is kept in a Docker volume. `.env` must exist.
 
+## Accounts
+
+Logging in is optional; searching by username works without it. There are no
+passwords: a user is whoever proves they own a Lichess or Chess.com account, and
+proving the other one links it to the same user.
+
+- **Lichess** uses OAuth with PKCE. No app registration is needed, no scopes are
+  requested, and the token is revoked as soon as the username is read.
+- **Chess.com** only gives OAuth to approved developers. Until then, users paste a
+  one-time code into their profile's Location field and the public API confirms it.
+  Chess.com can take up to 24 hours to show the change, so codes last three days.
+
+Set `PUBLIC_URL` when hosting, so login redirects use the real address.
+
 ## Tests
 
 ```bash

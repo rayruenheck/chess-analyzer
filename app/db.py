@@ -123,6 +123,39 @@ CREATE TABLE IF NOT EXISTS llm_feedback (
 );
 
 CREATE INDEX IF NOT EXISTS llm_feedback_subject_idx ON llm_feedback (kind, subject);
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- One user has at most one account per platform, and one platform account
+-- belongs to at most one user. Keyed by the platform's own id, not the username,
+-- because Chess.com usernames can change.
+CREATE TABLE IF NOT EXISTS linked_accounts (
+    platform TEXT NOT NULL,
+    platform_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (platform, platform_id),
+    UNIQUE (user_id, platform)
+);
+
+-- Tokens are stored hashed, so a leaked database does not hand out sessions.
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+-- Logins that have started but not finished, each tied to one browser's cookie.
+CREATE TABLE IF NOT EXISTS pending_logins (
+    token_hash TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 """
 
 
