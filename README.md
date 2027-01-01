@@ -82,6 +82,15 @@ Leave off `--reload` for real analysis runs. Jobs run as FastAPI `BackgroundTask
 so they die with the process: a reload cancels an in-flight job, which the job then
 records as a cancellation rather than a crash.
 
+### With Docker
+
+```bash
+docker compose up -d --build
+```
+
+Open http://127.0.0.1:8080/. The image brings its own Stockfish, so `STOCKFISH_PATH`
+in `.env` is ignored, and the database is kept in a Docker volume. `.env` must exist.
+
 ## Tests
 
 ```bash
