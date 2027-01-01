@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     stockfish_hash_mb: int = 128
 
     db_path: str = "data/chess_analyzer.db"
+    # Hosted database. When the URL is set it is used instead of db_path.
+    turso_database_url: str = ""
+    turso_auth_token: str = ""
 
     lichess_token: str = ""
     lichess_base_url: str = "https://lichess.org"
@@ -31,6 +34,13 @@ class Settings(BaseSettings):
 
     chesscom_base_url: str = "https://api.chess.com/pub"
     chesscom_user_agent: str = "chess-analyzer-app"
+
+    # Lichess login needs no registration; this only names the app to its users.
+    lichess_client_id: str = "chess-analyzer-app"
+    # The address users visit, e.g. https://chess.example.com. Login redirects are
+    # built from it. Empty means "whatever host the request came in on", which is
+    # right locally; set it when hosted, where a proxy can hide the real address.
+    public_url: str = ""
 
     # Claude writes the coaching prose. It never evaluates positions -- Stockfish is
     # the source of truth, and the model only explains numbers it is handed.

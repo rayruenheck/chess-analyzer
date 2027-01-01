@@ -10,6 +10,15 @@ from app.schemas import NormalizedGame
 DAILY_TIME_CONTROL = re.compile(r"^\d+/(\d+)$")
 
 
+def stored_game_id(game_id: str, username: str) -> str:
+    """The id a game is stored under, which includes the player being coached.
+
+    A stored game is one player's view of it: their colour, their score, their
+    mistakes. When both players use the app, each needs their own copy.
+    """
+    return f"{game_id}~{username.lower()}"
+
+
 def _parse_chesscom_time_control(raw: str | None) -> tuple[int | None, int | None]:
     if not raw:
         return None, None

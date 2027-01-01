@@ -7,10 +7,10 @@ import chess
 import chess.pgn
 
 from app.config import settings
-from app.db import get_db
+from app.db import get_db, write_batch
 from app.services import evaluation
 from app.services.fen import normalize_fen
-from app.services.games import get_game_history
+from app.services.games import get_game_history, stored_game_id
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,34 @@ async def create_job(platform: str, username: str, max_games: int) -> str:
     return job_id
 
 
+# A player's saved games act as a job that is always finished, so the game list,
+# openings and report all work on them unchanged. Never accepted from a request:
+# routers.feedback builds it from the logged-in user's own linked account.
+LIBRARY_PREFIX = "library:"
+
+
+def library_id(platform: str, username: str) -> str:
+    return f"{LIBRARY_PREFIX}{platform}:{username}"
+
+
+def parse_library_id(job_id: str) -> tuple[str, str] | None:
+    """(platform, username), or None for an ordinary job."""
+    if not job_id.startswith(LIBRARY_PREFIX):
+        return None
+    platform, _, username = job_id[len(LIBRARY_PREFIX):].partition(":")
+    return platform, username
+
+
 async def get_job(job_id: str) -> dict | None:
+    if library := parse_library_id(job_id):
+        platform, username = library
+        return {
+            **dict.fromkeys(JOB_FIELDS),
+            "job_id": job_id,
+            "platform": platform,
+            "username": username,
+            "status": "done",
+        }
     db = get_db()
     async with db.execute(
         f"SELECT {', '.join(JOB_FIELDS)} FROM jobs WHERE job_id = ?",
@@ -137,9 +164,8 @@ async def _evaluate_plies(plies: list[dict]) -> None:
     await asyncio.gather(*(one(ply) for ply in plies))
 
 
-async def _save_ply(job_id: str, game_id: str, platform: str, ply: dict) -> None:
-    db = get_db()
-    await db.execute(
+def _ply_insert(job_id: str, game_id: str, platform: str, ply: dict) -> tuple[str, tuple]:
+    return (
         "INSERT OR REPLACE INTO game_plies "
         "(job_id, game_id, ply, platform, fen_before, fen_after, move_uci, move_san, "
         "mover, clock_after_seconds, seconds_spent) "
@@ -158,7 +184,22 @@ async def _save_ply(job_id: str, game_id: str, platform: str, ply: dict) -> None
             ply["seconds_spent"],
         ),
     )
-    await db.commit()
+
+
+async def _already_analyzed(game_id: str) -> bool:
+    """Whether an earlier job fully analyzed this game at the current depth."""
+    async with get_db().execute(
+        "SELECT COUNT(*), COUNT(me.fen) FROM games g "
+        "JOIN game_plies p ON p.game_id = g.game_id "
+        "LEFT JOIN move_evaluations me ON me.fen = p.fen_after "
+        "AND me.previous_fen = p.fen_before AND me.depth = ? "
+        "WHERE g.game_id = ? AND g.analyzed = 1",
+        (settings.stockfish_default_depth, game_id),
+    ) as cursor:
+        plies, evaluated = await cursor.fetchone()
+    # A final position with no legal moves is stored at depth 0, so the last ply of a
+    # checkmate or stalemate never matches the depth asked for.
+    return plies > 0 and evaluated >= plies - 1
 
 
 def _user_perspective(game, username: str) -> tuple[str, float | None]:
@@ -184,7 +225,7 @@ def _user_perspective(game, username: str) -> tuple[str, float | None]:
     return color, user_score
 
 
-async def _save_game(job_id: str, game, username: str) -> None:
+async def _save_game(job_id: str, game_id: str, game, username: str) -> None:
     color, user_score = _user_perspective(game, username)
     is_white = color == "white"
 
@@ -196,7 +237,7 @@ async def _save_game(job_id: str, game, username: str) -> None:
         "opening_ply, initial_seconds, increment_seconds) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            game.game_id,
+            game_id,
             job_id,
             game.platform,
             username,
@@ -225,37 +266,55 @@ async def run_analysis_job(job_id: str, platform: str, username: str, max_games:
         games = await get_game_history(platform, username, max_games)
         await _update_job(job_id, games_total=len(games))
 
-        db = get_db()
         for game in games:
-            await _save_game(job_id, game, username)
+            game_id = stored_game_id(game.game_id, username)
+            finish = [
+                (
+                    "INSERT OR IGNORE INTO job_games (job_id, game_id) VALUES (?, ?)",
+                    (job_id, game_id),
+                ),
+                (
+                    "UPDATE jobs SET games_done = games_done + 1, "
+                    "updated_at = datetime('now') WHERE job_id = ?",
+                    (job_id,),
+                ),
+            ]
+            if await _already_analyzed(game_id):
+                await write_batch(finish)
+                continue
 
+            await _save_game(job_id, game_id, game, username)
+            # Listed straight away, so the game shows as "analyzing" meanwhile.
+            await write_batch(finish[:1])
+
+            plies = []
             if game.pgn:
-                plies = _walk_plies(
-                    game.pgn,
-                    increment=game.increment_seconds or 0,
-                    initial=game.initial_seconds,
+                # A list, not the bare generator: the plies are walked twice, once
+                # to evaluate and once to save, and a generator is empty by then.
+                plies = list(
+                    _walk_plies(
+                        game.pgn,
+                        increment=game.increment_seconds or 0,
+                        initial=game.initial_seconds,
+                    )
                 )
                 # Every position in a game is independent, so they go to the
                 # engine pool together rather than one at a time. A serial loop
                 # leaves five of six engines idle and was what made a hundred-game
                 # job an hour's work.
                 await _evaluate_plies(plies)
-                for ply in plies:
-                    await _save_ply(job_id, game.game_id, platform, ply)
 
-            # Only now is every ply of this game on disk. The games row is written
+            # Only now is every ply of this game ready. The games row is written
             # up front so progress is visible, so without this flag a half-walked
             # game is indistinguishable from a finished one and would be reviewed
             # as though it were complete.
-            await db.execute(
-                "UPDATE games SET analyzed = 1 WHERE game_id = ?", (game.game_id,)
+            await write_batch(
+                [
+                    *(_ply_insert(job_id, game_id, platform, ply) for ply in plies),
+                    ("UPDATE games SET analyzed = 1 WHERE game_id = ?", (game_id,)),
+                    *finish,
+                ]
             )
-            await db.execute(
-                "UPDATE jobs SET games_done = games_done + 1, updated_at = datetime('now') "
-                "WHERE job_id = ?",
-                (job_id,),
-            )
-            await db.commit()
 
         await _update_job(job_id, status="done")
     except asyncio.CancelledError:

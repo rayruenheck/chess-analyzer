@@ -1,7 +1,7 @@
 from enum import Enum
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services import jobs
 
@@ -16,7 +16,7 @@ class Platform(str, Enum):
 class AnalyzeJobRequest(BaseModel):
     platform: Platform
     username: str
-    max_games: int = 20
+    max_games: int = Field(default=20, ge=1, le=100)
 
 
 @router.post("/analyze")

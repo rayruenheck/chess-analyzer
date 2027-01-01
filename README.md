@@ -82,6 +82,39 @@ Leave off `--reload` for real analysis runs. Jobs run as FastAPI `BackgroundTask
 so they die with the process: a reload cancels an in-flight job, which the job then
 records as a cancellation rather than a crash.
 
+### With Docker
+
+```bash
+docker compose up -d --build
+```
+
+Open http://127.0.0.1:8080/. The image brings its own Stockfish, so `STOCKFISH_PATH`
+in `.env` is ignored, and the database is kept in a Docker volume. `.env` must exist.
+
+## Accounts
+
+Logging in is optional; searching by username works without it. There are no
+passwords: a user is whoever proves they own a Lichess or Chess.com account, and
+proving the other one links it to the same user.
+
+- **Lichess** uses OAuth with PKCE. No app registration is needed, no scopes are
+  requested, and the token is revoked as soon as the username is read.
+- **Chess.com** only gives OAuth to approved developers. Until then, users paste a
+  one-time code into their profile's Location field and the public API confirms it.
+  Chess.com can take up to 24 hours to show the change, so codes last three days.
+
+Set `PUBLIC_URL` when hosting, so login redirects use the real address.
+
+## Saved games and the hosted database
+
+Every analyzed game for a linked account is kept, and loads on login. Openings and
+the report work across all of them; the report covers the latest 100. Games already
+analyzed at the current depth are skipped on later runs.
+
+Data goes to `data/chess_analyzer.db` by default. To host it, create a free
+[Turso](https://turso.tech) database and set `TURSO_DATABASE_URL` and
+`TURSO_AUTH_TOKEN`. Every copy of the app with those set shares the same live data.
+
 ## Tests
 
 ```bash
@@ -89,7 +122,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-182 tests, about 9 seconds, and safe to run at any time: **no test reaches the network or
+216 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`

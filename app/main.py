@@ -10,7 +10,7 @@ from app.clients.lichess import lichess_client
 from app.clients.lichess_explorer import lichess_explorer_client
 from app.clients.lichess_tablebase import lichess_tablebase_client
 from app.db import close_db, init_db
-from app.routers import analysis, chesscom, explorer, feedback, games, jobs, lichess
+from app.routers import analysis, auth, chesscom, explorer, feedback, games, jobs, lichess
 from app.services import llm
 from app.services.stockfish import stockfish_engine
 
@@ -30,6 +30,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Chess Analyzer", lifespan=lifespan)
 
+app.include_router(auth.router)
 app.include_router(lichess.router)
 app.include_router(chesscom.router)
 app.include_router(explorer.router)

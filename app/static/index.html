@@ -325,6 +325,22 @@
   .cite:hover { background: rgba(122,162,247,.24); border-bottom-color: var(--accent); }
   .ext { color: var(--dim); font-size: 12px; text-decoration: none; }
   .ext:hover { color: var(--accent); }
+
+  /* ---- account ---------------------------------------------------------- */
+  #accountDialog {
+    width: min(440px, calc(100vw - 32px)); padding: 20px; color: var(--ink);
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  #accountDialog::backdrop { background: rgba(0, 0, 0, .6); }
+  #accountDialog h2 { font-size: 16px; }
+  #accountDialog p { margin: 8px 0; color: var(--ink-2); }
+  #accountDialog .acct { padding: 14px 0; border-top: 1px solid var(--line); }
+  #accountDialog .acct:first-of-type { margin-top: 14px; }
+  #accountDialog .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  #accountDialog .row input { flex: 1; min-width: 0; }
+  #accountDialog .code { flex: 1; font: 600 16px ui-monospace, Consolas, monospace; user-select: all; }
+  #accountDialog ol { margin: 8px 0; padding-left: 20px; color: var(--ink-2); }
+  #accountDialog a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -344,7 +360,9 @@
   </select>
   <button id="reportBtn" disabled>Coaching report</button>
   <span id="status"></span>
+  <button id="accountBtn">Log in</button>
 </header>
+<dialog id="accountDialog" aria-labelledby="accountTitle"></dialog>
 <div id="progress"><div id="progressBar"></div></div>
 
 <main>
@@ -1019,7 +1037,10 @@ function renderGames() {
 }
 
 async function loadGames() {
-  const games = await api(`/feedback/games/${state.jobId}`);
+  showGames(await api(`/feedback/games/${state.jobId}`));
+}
+
+function showGames(games) {
   state.games = games;
   if (games.length) state.rating = games[0].user_rating;
 
@@ -1099,10 +1120,188 @@ async function pollJob() {
     setTimeout(pollJob, 2000);
   } else {
     $("analyze").disabled = false;
-    if (job.status === "done") setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
+    if (job.status === "done") {
+      setTimeout(() => { $("progressBar").style.width = "0"; }, 800);
+      // Your own games join the rest of your saved ones.
+      if (isMine(job.platform, job.username)) await openSaved(job.platform).catch(() => {});
+    }
     if (job.status === "error") $("status").innerHTML = `<span class="err">${esc(job.error)}</span>`;
   }
 }
+
+/* ---- account -----------------------------------------------------------
+   Logging in and linking are the same act -- proving you own an account -- so
+   one dialog does both. Username search above works without any of it. */
+const PLATFORM_NAMES = { lichess: "Lichess", chesscom: "Chess.com" };
+const LOGIN_RESULTS = {
+  ok: "Your Lichess account is connected.",
+  cancelled: "Lichess login was cancelled.",
+  expired: "That login expired. Please try again.",
+  failed: "Lichess login didn't work. Please try again.",
+  different_account_linked: "You already have a different Lichess account linked. Unlink it first.",
+  linked_elsewhere: "That Lichess account is linked to another user here. Log in with it and unlink it first.",
+};
+let account = { logged_in: false, accounts: {}, chesscom_pending: null };
+
+async function refreshAccount() {
+  account = await api("/auth/me");
+  const names = Object.values(account.accounts);
+  $("accountBtn").textContent = account.logged_in ? names[0] : "Log in";
+  $("accountBtn").title = account.logged_in ? "Your linked accounts" : "";
+}
+
+function accountSection(platform) {
+  const name = PLATFORM_NAMES[platform];
+  const username = account.accounts[platform];
+  if (username) {
+    return `<div class="acct"><h3>${name}</h3><div class="row">
+      <span style="flex:1">${esc(username)}</span>
+      <button class="primary" data-act="saved" data-platform="${platform}">Saved games</button>
+      <button data-act="mine" data-platform="${platform}">Analyze latest</button>
+      ${Object.keys(account.accounts).length > 1
+        ? `<button data-act="unlink" data-platform="${platform}">Unlink</button>` : ""}
+    </div></div>`;
+  }
+
+  const verb = account.logged_in ? "Link" : "Log in with";
+  if (platform === "lichess") {
+    return `<div class="acct"><h3>${name}</h3>
+      <p>Lichess will ask you to approve this. The app only learns your username.</p>
+      <button class="primary" data-act="lichess">${verb} Lichess</button></div>`;
+  }
+
+  const pending = account.chesscom_pending;
+  if (pending) {
+    return `<div class="acct"><h3>${name}: ${esc(pending.username)}</h3>
+      <ol>
+        <li>Copy this code:
+          <div class="row"><span class="code">${esc(pending.code)}</span>
+          <button data-act="copy">Copy</button></div></li>
+        <li>Paste it into <b>Location</b> in your
+          <a href="https://www.chess.com/settings" target="_blank" rel="noopener">Chess.com profile settings</a> and save.</li>
+        <li>Come back and check. Chess.com can take up to 24 hours to show the change,
+          so you can close this page. The code works for 3 days in this browser.</li>
+      </ol>
+      <div class="row"><button class="primary" data-act="verify">Check my profile</button>
+      <button data-act="cancel">Cancel</button></div></div>`;
+  }
+  return `<div class="acct"><h3>${name}</h3>
+    <p>You'll put a short code in your public profile to show the account is yours.</p>
+    <form class="row" data-form="chesscom">
+      <input name="username" placeholder="Chess.com username" aria-label="Chess.com username" autocomplete="off" required>
+      <button class="primary">${verb} Chess.com</button>
+    </form></div>`;
+}
+
+function renderAccount(message, isError) {
+  $("accountDialog").innerHTML = `
+    <h2 id="accountTitle">${account.logged_in ? "Your accounts" : "Log in"}</h2>
+    <p role="status" class="${isError ? "err" : ""}">${esc(message || "")}</p>
+    ${accountSection("lichess")}${accountSection("chesscom")}
+    <div class="row">${account.logged_in ? '<button data-act="logout">Log out</button>' : ""}
+      <span style="flex:1"></span><button data-act="close">Close</button></div>`;
+}
+
+const ACCOUNT_ACTIONS = {
+  close: () => $("accountDialog").close(),
+  saved: async btn => {
+    if ($("analyze").disabled) throw new Error("Wait for the current analysis to finish first.");
+    if (!await openSaved(btn.dataset.platform)) {
+      return `No saved ${PLATFORM_NAMES[btn.dataset.platform]} games yet. Analyze your latest games to add some.`;
+    }
+    $("accountDialog").close();
+  },
+  lichess: () => { location.href = "/auth/lichess/start"; },
+  mine: btn => {
+    $("platform").value = btn.dataset.platform;
+    $("username").value = account.accounts[btn.dataset.platform];
+    $("accountDialog").close();
+    if (!$("analyze").disabled) runAnalysis();
+  },
+  copy: async btn => {
+    await navigator.clipboard.writeText(account.chesscom_pending.code);
+    btn.textContent = "Copied";
+  },
+  verify: async () => {
+    const { verified } = await api("/auth/chesscom/verify", { method: "POST" });
+    return verified
+      ? "Your Chess.com account is connected. You can remove the code from your profile."
+      : "The code isn't showing on your profile yet. Check that it's saved, then try again later.";
+  },
+  cancel: async () => { await api("/auth/chesscom/cancel", { method: "POST" }); return ""; },
+  unlink: async btn => {
+    await api(`/auth/accounts/${btn.dataset.platform}`, { method: "DELETE" });
+    return `${PLATFORM_NAMES[btn.dataset.platform]} unlinked.`;
+  },
+  logout: async () => { await api("/auth/logout", { method: "POST" }); return "You're logged out."; },
+};
+
+/* Every analyzed game for one of your linked accounts, across all past runs. The
+   server treats it as a finished job, so openings and the report work on it too. */
+async function openSaved(platform) {
+  const jobId = `saved:${platform}`;
+  const games = await api(`/feedback/games/${jobId}`);
+  if (!games.length) return false;
+  state.jobId = jobId;
+  showGames(games);
+  $("platform").value = platform;
+  $("username").value = account.accounts[platform];
+  $("reportBtn").disabled = false;
+  $("reportBtn").title = games.length > 100 ? "Covers your 100 most recent games" : "";
+  $("status").textContent = `${games.length} saved ${PLATFORM_NAMES[platform]} game${games.length === 1 ? "" : "s"}`;
+  return true;
+}
+
+function isMine(platform, username) {
+  return (account.accounts[platform] || "").toLowerCase() === username.toLowerCase();
+}
+
+async function accountAction(btn, run) {
+  btn.disabled = true;
+  try {
+    const message = await run();
+    if (message === undefined) { btn.disabled = false; return; }
+    await refreshAccount();
+    renderAccount(message);
+  } catch (e) {
+    await refreshAccount().catch(() => {});
+    renderAccount(e.message, true);
+  }
+}
+
+$("accountBtn").onclick = () => { renderAccount(); $("accountDialog").showModal(); };
+$("accountDialog").onclick = e => {
+  const btn = e.target.closest("[data-act]");
+  if (btn) accountAction(btn, () => ACCOUNT_ACTIONS[btn.dataset.act](btn));
+};
+$("accountDialog").onsubmit = e => {
+  e.preventDefault();
+  const username = e.target.elements.username.value.trim();
+  accountAction(e.target.querySelector("button"), async () => {
+    await api("/auth/chesscom/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username }),
+    });
+    return "";
+  });
+};
+
+async function startAccount() {
+  const result = new URLSearchParams(location.search).get("login");
+  if (result) history.replaceState(null, "", location.pathname);
+  await refreshAccount().catch(() => {});
+  if (result) {
+    renderAccount(LOGIN_RESULTS[result] || LOGIN_RESULTS.failed, result !== "ok");
+    $("accountDialog").showModal();
+  }
+  for (const platform of Object.keys(account.accounts)) {
+    // Not if an analysis was started while this was loading.
+    if (state.jobId) break;
+    if (await openSaved(platform).catch(() => false)) break;
+  }
+}
+startAccount();
 
 /* ---- wiring ------------------------------------------------------------ */
 $("analyze").onclick = runAnalysis;
@@ -1119,7 +1318,7 @@ $("arrowToggle").onclick = () => {
   goTo(state.ply);
 };
 document.onkeydown = e => {
-  if (document.activeElement.tagName === "INPUT") return;
+  if (document.activeElement.tagName === "INPUT" || $("accountDialog").open) return;
   if (e.key === "ArrowLeft") goTo(state.ply - 1);
   if (e.key === "ArrowRight") goTo(state.ply + 1);
   if (e.key === "Home") goTo(0);
