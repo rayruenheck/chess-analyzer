@@ -118,10 +118,34 @@ class StockfishPool:
         get wrong. Grading both the same way is what makes accuracy statistics feel
         unfair, and this is what lets a report separate them.
         """
+        return [
+            {
+                "move": line["pv"][0],
+                "score_cp": line["score_cp"],
+                "mate_in": line["mate_in"],
+            }
+            for line in await self.analyse_lines(fen, depth, count=2)
+        ]
+
+    async def analyse_lines(
+        self,
+        fen: str,
+        depth: int | None = None,
+        count: int = 1,
+        only_move: str | None = None,
+    ) -> list[dict]:
+        """The engine's top `count` lines, best first, scored from White's side.
+
+        `only_move` makes it look at that one move and nothing else, which is how
+        an answer the engine did not pick itself gets a fair score.
+        """
         board = chess.Board(fen)
         limit = chess.engine.Limit(depth=depth or settings.stockfish_default_depth)
+        root_moves = [chess.Move.from_uci(only_move)] if only_move else None
         async with self._engine() as engine:
-            infos = await engine.analyse(board, limit, multipv=2, game=object())
+            infos = await engine.analyse(
+                board, limit, multipv=count, root_moves=root_moves, game=object()
+            )
 
         out = []
         for info in infos:
@@ -130,7 +154,7 @@ class StockfishPool:
             score = info["score"].white()
             out.append(
                 {
-                    "move": info["pv"][0].uci(),
+                    "pv": [move.uci() for move in info["pv"]],
                     "score_cp": score.score(mate_score=100000),
                     "mate_in": score.mate(),
                 }

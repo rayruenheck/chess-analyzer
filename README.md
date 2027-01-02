@@ -158,7 +158,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-285 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+360 tests, about 35 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
@@ -177,8 +177,18 @@ GitHub runs them on every pull request and on `main` (`.github/workflows/tests.y
 | `tests/test_hosting.py` | What changes on a public server: address, switched-off routes, start-up checks |
 | `tests/test_play.py` | Trying other moves from a game: legal moves only, promotion, mate and draws |
 | `tests/test_puzzles.py` | Picking a puzzle theme from a report, and preparing Lichess's puzzles for the board |
+| `tests/test_questions.py` | The question rules: what gets asked, how an answer is graded, and the labelled positions, replayed from saved engine lines |
 | `tests/test_reports.py` | Background reports: shared while being written, never billed twice |
 | `tests/test_citations.py` | Game numbering, and resolving the model's `[G3#47]` tokens into links that cannot point at the wrong position |
+
+The question rules also have two scripts that do use the real engine. Run the first
+after changing a rule; the second prints questions from a player's own games to judge
+by hand, and saves nothing to the database.
+
+```bash
+python -m scripts.check_rules --save
+python -m scripts.try_questions chesscom NAME --games 25 --questions 20
+```
 
 `seed()` writes rows rather than running the pipeline, which keeps the endpoint tests
 off Stockfish and lets them assert on states a successful run never produces — a
