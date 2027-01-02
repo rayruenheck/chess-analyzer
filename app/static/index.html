@@ -1181,7 +1181,6 @@ function lineHtml() {
 
 /* ---- puzzles -----------------------------------------------------------
    Every position arrives worked out, so the page only compares moves. */
-const PUZZLE_GOAL = 5;
 const puzzleKey = theme => `puzzles:${state.jobId}:${theme}`;
 const puzzlesSolved = theme => +localStorage.getItem(puzzleKey(theme)) || 0;
 const currentPuzzle = () => state.puzzle?.items[state.puzzle.at];
@@ -1196,7 +1195,8 @@ async function startPuzzles({ theme, name }) {
   const unsolved = savedCopy(puzzleKey(theme));
   const items = unsolved?.length ? unsolved : await fetchPuzzles(theme);
   state.line = null;
-  state.puzzle = { theme, name, items, at: 0, wasFlipped: state.puzzle ? state.puzzle.wasFlipped : state.flipped };
+  // Ready to draw from the start: switching to the Games screen draws the board.
+  state.puzzle = { theme, name, items, at: 0, index: 0, mate: null, message: "", wasFlipped: state.puzzle ? state.puzzle.wasFlipped : state.flipped };
   selectTab("move");
   showPuzzle();
   showBoard();
@@ -1280,26 +1280,26 @@ function closePuzzles() {
 }
 
 function puzzleHtml() {
-  const run = state.puzzle, solved = puzzlesSolved(run.theme), finished = solved >= PUZZLE_GOAL;
+  const run = state.puzzle, solved = puzzlesSolved(run.theme);
   return `<div class="card rule">
       <h4>${esc(run.name)}</h4>
-      <p>${finished ? `You've solved ${solved}. Your next step is unlocked.` : `${solved} of ${PUZZLE_GOAL} solved.`}</p>
+      <p>${solved} solved.</p>
       <p class="muted">${esc(run.message) || `You play ${solverColour()}. Click a piece, then a square.`}</p>
       ${run.done ? `<p><a style="color: var(--accent)" href="https://lichess.org/training/${esc(currentPuzzle().id)}" target="_blank" rel="noopener">See this puzzle on Lichess</a></p>` : ""}
     </div>
     <div class="actions">
-      <button id="nextPuzzle" class="${run.done && !finished ? "primary" : ""}">${run.done ? "Next puzzle" : "Skip this one"}</button>
-      <button id="leavePuzzles" class="${finished ? "primary" : ""}">Back to my progress</button></div>`;
+      <button id="nextPuzzle" class="${run.done ? "primary" : ""}">${run.done ? "Next puzzle" : "Skip this one"}</button>
+      <button id="leavePuzzles">Back to my progress</button></div>`;
 }
 
-/* The practice the coach's advice points to, and what waits behind it. */
+/* The practice the coach's advice points to. */
 function practiceHtml(set) {
   if (!set) return "";
   const solved = puzzlesSolved(set.theme);
   return `<p class="label">Practise it</p>
     <div class="card"><h4>${esc(set.name)}</h4>
-      <p>${solved >= PUZZLE_GOAL ? `Done: you've solved ${solved}.` : `Solve ${PUZZLE_GOAL} puzzles before you move on. ${solved ? `${solved} done so far.` : "They come from real games and are free."}`}</p>
-      <div class="actions"><button id="startPuzzles">${solved >= PUZZLE_GOAL ? "Do more" : solved ? "Keep going" : "Start"}</button></div>
+      <p>${solved ? `You've solved ${solved} so far.` : "Puzzles from real games, free, as many as you like."}</p>
+      <div class="actions"><button id="startPuzzles">${solved ? "Keep going" : "Start"}</button></div>
     </div>`;
 }
 
@@ -1314,8 +1314,6 @@ function wirePractice(set) {
       btn.disabled = false; btn.textContent = label;
       btn.closest(".card").querySelectorAll(".failure").forEach(el => el.remove());
       btn.closest(".card").insertAdjacentHTML("beforeend", `<div class="failure">${errorHtml(e)}</div>`);
-      // Puzzles that can't be had must not keep the rest of the report locked.
-      if ($("nextStep")) { $("nextStep").hidden = false; $("nextStepLock").hidden = true; }
     }
   };
 }
@@ -2338,7 +2336,6 @@ async function loadReport(ask) {
     details("Time per move", clockTable(d.clock)) +
     details("Winning positions and missed chances", conversionHtml(d.conversion, d.missed_punishment));
   const [first, ...others] = f.weaknesses;
-  const locked = d.puzzles && others.length && puzzlesSolved(d.puzzles.theme) < PUZZLE_GOAL;
   renderReportTab(`
     <p><b>${rich(f.headline)}</b></p>
     ${sampleHtml(d.sample)}
@@ -2347,8 +2344,7 @@ async function loadReport(ask) {
     ${practiceHtml(d.puzzles)}
     ${f.strengths.length ? `<p class="label">What you already do well</p>${themes(f.strengths)}` : ""}
     <div style="margin-top:18px">
-      ${locked ? `<p class="muted" id="nextStepLock">What to work on after that unlocks when you've solved ${PUZZLE_GOAL} puzzles.</p>` : ""}
-      <div id="nextStep" ${locked ? "hidden" : ""}>${section("What to work on after that", themes(others))}</div>
+      ${section("What to work on after that", themes(others))}
       ${section("Your openings", `<p>${rich(f.openings)}</p>${exitNote}`)}
       ${section("Your use of time", `<p>${rich(f.clock)}</p>`)}
       ${section("Fast and slow games", timeControlHtml(f.by_time_control, d.by_time_control))}
