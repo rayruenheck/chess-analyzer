@@ -1,7 +1,9 @@
 """Rounds of questions, grading through the API, and progress from saved answers."""
 
+import asyncio
 import json
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 import chess
@@ -281,6 +283,50 @@ def test_a_visitor_with_no_games_still_gets_questions(client, lichess, monkeypat
     # The same one is not sent twice, and running out says so.
     again = client.post("/questions/round", json={"seen": [question["id"]]})
     assert again.status_code == 502
+
+
+def starter(number, **changes):
+    source = {"game_id": None, "ply": 7, "label": "", "url": f"lichess/{number}", "rating": 1500}
+    return reply_question(id=f"s{number}", source=source) | changes
+
+
+def test_a_slow_engine_cannot_hold_up_a_round(client, monkeypatch):
+    async def stuck(self, slot):
+        await asyncio.sleep(60)
+
+    shelf = {f"s{n}": starter(n, kind="quiet" if n % 2 else "allowed") for n in range(8)}
+    monkeypatch.setattr(practice, "starters", lambda: shelf)
+    monkeypatch.setattr(practice._Round, "fill", stuck)
+    monkeypatch.setattr(practice, "ROUND_SECONDS", 0.1)
+    found = client.post("/questions/round", json={"focus": "mixed"}).json()["questions"]
+    assert len({q["id"] for q in found}) == 5
+    # They were never stored, and can still be answered.
+    assert client.post(
+        f"/questions/{found[0]['id']}/answer", json={"step": "see", "answer": None}
+    ).status_code == 200
+
+
+def test_a_round_with_nothing_to_show_gives_up(client, monkeypatch):
+    async def stuck(self, slot):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(practice._Round, "fill", stuck)
+    monkeypatch.setattr(practice, "ROUND_SECONDS", 0.1)
+    monkeypatch.setattr(practice, "LONGEST_WAIT", 0.3)
+    started = time.monotonic()
+    client.post("/questions/round", json={"focus": "endgame"})
+    assert time.monotonic() - started < 5
+
+
+def test_the_starter_questions_that_ship_are_usable():
+    shelf = json.loads(practice.STARTERS.read_text("utf-8"))
+    assert {q["rule_version"] for q in shelf} == {practice.RULE_VERSION}, "rebuild the starters"
+    for phase in ("opening", "middlegame", "endgame"):
+        for hurts in (True, False):
+            fit = [q for q in shelf if q["type"] == "reply" and q["phase"] == phase
+                   and q["hurts"] is hurts]
+            assert len({q["source"]["url"] for q in fit}) >= 10
+    assert all(q["source"]["game_id"] is None and practice.public(q)["legal"] for q in shelf)
 
 
 def test_saved_games_need_a_login(client):

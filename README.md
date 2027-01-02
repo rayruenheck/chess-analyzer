@@ -41,6 +41,11 @@ Positions come from your own games and from the games behind Lichess puzzles, se
 the side that made the mistake. With a login, answers are saved and the ones you missed
 come back after a few days. The page is never sent the answer before you give yours.
 
+Checking a position takes the engine a few seconds, so a round waits at most about 15
+seconds and is then filled from `app/services/starter_questions.json`: Lichess positions
+already checked by `python -m scripts.build_starters`. Visitors without games start there
+straight away. Rebuild the file after changing `RULE_VERSION`.
+
 ## What it found in my own games
 
 100 of my games, around 1500 on Chess.com: 2,946 moves and 156 blunders.
@@ -175,7 +180,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-399 tests, about 35 seconds, and safe to run at any time: **no test reaches the network or
+402 tests, about 35 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`

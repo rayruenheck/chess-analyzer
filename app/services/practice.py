@@ -16,6 +16,8 @@ import logging
 import random
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 
 import chess
 
@@ -36,9 +38,11 @@ GAMES_READ = 40
 ENDINGS_PER_GAME = 2
 # Positions one slot may try before it gives up and something else fills it.
 TRIES = 8
-# A round is sent with what it has after this long, as long as that is enough to start on.
+# After this long a round is filled up with questions that are already checked, and sent.
 ROUND_SECONDS = 15.0
-ENOUGH = 3
+# With nothing at all to show by then, it waits this long and no longer.
+LONGEST_WAIT = 45.0
+STARTERS = Path(__file__).with_name("starter_questions.json")
 # How far a reused Lichess puzzle may be from the rating it should be at.
 RATING_SPREAD = 300
 
@@ -82,6 +86,16 @@ def question_id(*parts) -> str:
 # --------------------------------------------------------------------------- #
 
 
+@lru_cache
+def starters() -> dict[str, dict]:
+    """Questions from Lichess games, checked ahead of time by scripts/build_starters.py.
+
+    With these a round can start at once, even with nothing stored and a slow engine.
+    """
+    found = json.loads(STARTERS.read_text("utf-8")) if STARTERS.exists() else []
+    return {q["id"]: q for q in found if q["rule_version"] == RULE_VERSION}
+
+
 async def load(question_id_: str) -> dict | None:
     """A question worth asking, or None."""
     found = await _load_many([question_id_])
@@ -97,7 +111,8 @@ async def _load_many(ids: list[str]) -> dict[str, dict]:
         f"SELECT question_id, data_json FROM questions WHERE question_id IN ({marks})", tuple(ids)
     ) as cursor:
         rows = await cursor.fetchall()
-    return {row[0]: json.loads(row[1]) | {"id": row[0]} for row in rows}
+    stored = {row[0]: json.loads(row[1]) | {"id": row[0]} for row in rows}
+    return {id_: starters()[id_] for id_ in ids if id_ in starters()} | stored
 
 
 async def _save(id_: str, type_: str, question: dict, game_id: str | None, ply: int | None) -> dict:
@@ -413,7 +428,7 @@ async def _next_puzzle(focus: str, rating: int | None) -> dict | None:
         return waiting.pop() if waiting else None
 
 
-def puzzle_spots(raw: dict) -> dict[str, list[dict]]:
+def puzzle_spots(raw: dict, focus: str = "mixed") -> dict[str, list[dict]]:
     """Positions from the game a puzzle came from, for the side that made the mistake.
 
     The puzzle starts after their mistake, so the last move played is the one that hurts.
@@ -445,6 +460,9 @@ def puzzle_spots(raw: dict) -> dict[str, list[dict]]:
     mine = [spot(*s) for s in spots if s[0] % 2 == last % 2]
     calm = [s for s in mine[:-1] if s["move_number"] >= questions.QUIET_FROM_MOVE]
     random.shuffle(calm)
+    if focus != "mixed":
+        # Any other would be thrown away after the engine had already worked on it.
+        calm = [s for s in calm if questions.phase(chess.Board(s["fen"]), s["move_number"]) == focus]
     endgame = [s for s in mine if phase_questions.worth_asking_endgame(s["fen"])]
     random.shuffle(endgame)
     return {"hurts": mine[-1:], "calm": calm[:3], "endgame": endgame[:2]}
@@ -458,13 +476,21 @@ async def _checked_earlier(slot: str, focus: str, rating: int | None) -> list[di
         "endgame": ("win", "draw", "loss"),
     }[slot]
     where = "game_id IS NULL AND rule_version = ? AND kind IN (?, ?, ?) AND type = ?"
-    args = (RULE_VERSION, kinds[0], kinds[1], kinds[-1], "endgame" if slot == "endgame" else "reply")
+    type_ = "endgame" if slot == "endgame" else "reply"
+    args = (RULE_VERSION, kinds[0], kinds[1], kinds[-1], type_)
     if focus != "mixed":
         where, args = f"{where} AND phase = ?", (*args, focus)
     async with get_db().execute(
         f"SELECT question_id, data_json FROM questions WHERE {where} ORDER BY random() LIMIT 30", args
     ) as cursor:
         found = [json.loads(row[1]) | {"id": row[0]} for row in await cursor.fetchall()]
+    known = {q["id"] for q in found}
+    found += [
+        q for q in starters().values()
+        if q["id"] not in known and q["type"] == type_ and q["kind"] in kinds
+        and focus in ("mixed", q["phase"])
+    ]
+    random.shuffle(found)
     aim = rating + puzzles.STRETCH if rating else None
     return [
         q for q in found
@@ -569,18 +595,24 @@ class _Round:
             slot = "calm"
         return await self.from_lichess(slot)
 
-    async def from_lichess(self, slot: str) -> dict | None:
-        for question in await _checked_earlier(slot, self.focus, self.rating):
+    async def checked(self, slot: str, rating: int | None) -> dict | None:
+        """One that needs no engine, because it was checked before."""
+        for question in await _checked_earlier(slot, self.focus, rating):
             if question["id"] not in self.seen and question["source"]["url"] not in self.games:
                 self.seen.add(question["id"])
                 self.games.add(question["source"]["url"])
                 return question
+        return None
+
+    async def from_lichess(self, slot: str) -> dict | None:
+        if question := await self.checked(slot, self.rating):
+            return question
         for _ in range(TRIES):
             raw = await _next_puzzle(self.focus, self.rating)
             if raw is None:
                 return None
             try:
-                spots = puzzle_spots(raw)[slot]
+                spots = puzzle_spots(raw, self.focus)[slot]
             except ValueError:
                 continue
             for spot in spots:
@@ -629,14 +661,21 @@ async def round_of(
     pending = set(tasks)
     while pending:
         left = ROUND_SECONDS - (time.monotonic() - started)
-        # Past the limit it only waits on while there is too little to show.
+        if left <= 0:
+            # Better one that is further from their level than a shorter round.
+            for slot in ("calm", "hurts") * ROUND_SIZE:
+                if len(ready) >= ROUND_SIZE:
+                    break
+                if question := await plan.checked(slot, None):
+                    ready.append(question)
+            if ready:
+                break
+            left += LONGEST_WAIT - ROUND_SECONDS
+            if left <= 0:
+                break
         done, pending = await asyncio.wait(
-            pending,
-            timeout=max(0, left) if len(ready) >= ENOUGH else None,
-            return_when=asyncio.FIRST_COMPLETED,
+            pending, timeout=left, return_when=asyncio.FIRST_COMPLETED
         )
-        if not done:
-            break
         for task in done:
             if task.exception():
                 for other in pending:
