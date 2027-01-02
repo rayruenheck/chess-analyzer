@@ -2496,17 +2496,36 @@ function ordinal(n) {
   return n + suffix;
 }
 
+/* How long the rest of the games should take, going by the last few that finished. Saved
+   games finish at once and say nothing about the rest, so they are left out. Says nothing
+   until a game has finished while we watched: before that it would only be a guess. */
+function timeLeft(job, now = Date.now()) {
+  if (state.pace?.jobId !== state.jobId) state.pace = { jobId: state.jobId, marks: [] };
+  const marks = state.pace.marks, before = marks.at(-1);
+  if (before?.done !== job.games_done) {
+    if (before && now - before.at < 3000 * (job.games_done - before.done)) marks.length = 0;
+    marks.push({ at: now, done: job.games_done });
+  }
+  if (marks.length > 4) marks.shift();
+  const first = marks[0], last = marks.at(-1);
+  if (last.done === first.done) return "";
+  const perGame = (last.at - first.at) / (last.done - first.done);
+  const minutes = (perGame * (job.games_total - job.games_done) - (now - last.at)) / 60000;
+  return minutes < 1 ? "under a minute left" : `about ${Math.round(minutes)} min left`;
+}
+
 async function pollJob() {
   const job = await api(`/jobs/${state.jobId}`);
   state.queued = job.status === "queued";
   state.running = job.status === "running" || state.queued;
   if (!state.running) state.notice = "";
   const place = job.queue_position;
+  const left = state.running && !state.queued && job.games_total ? timeLeft(job) : "";
   const progress = !state.running ? `${job.games_done} games analyzed`
     : state.queued ? busy(!place ? "Starting…" : place === 1 ? "You're next in line" : `You're ${ordinal(place)} in line`)
     : !job.games_total ? busy("Finding games…")
     : `<span class="ring" style="--done:${100 * job.games_done / job.games_total}" aria-hidden="true"></span>` +
-      `${job.games_done} of ${job.games_total} games analyzed`;
+      `${job.games_done} of ${job.games_total} games analyzed${left && ` &middot; ${left}`}`;
   setHtml($("status"), progress + (state.notice ? ` &middot; ${esc(state.notice)}` : ""));
   if (state.notice) {
     $("platform").value = job.platform;
