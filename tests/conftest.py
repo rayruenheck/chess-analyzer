@@ -73,6 +73,14 @@ def stub_probes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_starters(monkeypatch):
+    """Rounds are built from what a test supplies, not from the questions that ship."""
+    from app.services import practice
+
+    monkeypatch.setattr(practice, "starters", dict)
+
+
+@pytest.fixture(autouse=True)
 def no_hosted_db(monkeypatch):
     """Settings reads .env, which may point at the live database. Tests never may."""
     monkeypatch.setattr(settings, "turso_database_url", "")
