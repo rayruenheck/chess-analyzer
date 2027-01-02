@@ -299,16 +299,25 @@ def judge_threats(fen: str, now: dict, lines: list[dict]) -> list[dict]:
     return threats
 
 
-async def find_threats(fen: str, depth: int | None = None) -> list[dict] | None:
-    """Runs the threat rule on a position. None when it cannot be asked there."""
+async def find_threats(
+    fen: str, depth: int | None = None, now: dict | None = None
+) -> list[dict] | None:
+    """Runs the threat rule on a position. None when it cannot be asked there.
+
+    `now` is the engine's line for `fen`, when the caller already has it.
+    """
     skipped = skip_turn(fen)
     if skipped is None or skipped.is_game_over():
         return None
-    now, lines = await asyncio.gather(
-        stockfish_engine.analyse_lines(fen, depth),
-        stockfish_engine.analyse_lines(skipped.fen(), depth, count=3),
-    )
-    return judge_threats(fen, now[0], lines) if now else None
+    if now is None:
+        found, lines = await asyncio.gather(
+            stockfish_engine.analyse_lines(fen, depth),
+            stockfish_engine.analyse_lines(skipped.fen(), depth, count=3),
+        )
+        now = found[0] if found else None
+    else:
+        lines = await stockfish_engine.analyse_lines(skipped.fen(), depth, count=3)
+    return judge_threats(fen, now, lines) if now else None
 
 
 async def grade_threat_tap(

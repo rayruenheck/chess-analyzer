@@ -95,6 +95,19 @@ def _step(square: int, direction: tuple[int, int]) -> int | None:
     return None
 
 
+def fork_targets(board: chess.Board, move: chess.Move) -> list[int]:
+    """The pieces worth taking that a piece attacks once it has moved, by type."""
+    after = board.copy(stack=False)
+    after.push(move)
+    value = _VALUE[after.piece_type_at(move.to_square)]
+    return [
+        after.piece_type_at(square)
+        for square in after.attacks(move.to_square)
+        if after.color_at(square) == after.turn
+        and _worth_forking(after, square, value, after.turn)
+    ]
+
+
 def tag(fen: str, move_uci: str) -> list[str]:
     """The tactical motifs in `move_uci`, played from `fen`.
 
@@ -143,19 +156,8 @@ def tag(fen: str, move_uci: str) -> list[str]:
         if king is not None and len(after.attackers(mover, king)) >= 2:
             found.add(DOUBLE_CHECK)
 
-    # Fork: the piece that just moved now hits two or more things worth taking.
-    landed = after.piece_at(move.to_square)
-    if landed:
-        attacker_value = _VALUE[landed.piece_type]
-        targets = [
-            square
-            for square in after.attacks(move.to_square)
-            if _worth_forking(after, square, attacker_value, victim)
-            and after.piece_at(square)
-            and after.piece_at(square).color == victim
-        ]
-        if len(targets) >= 2:
-            found.add(FORK)
+    if len(fork_targets(board, move)) >= 2:
+        found.add(FORK)
 
     # Pin and skewer, from whichever slider is now lined up on two enemy pieces.
     for origin in list(after.pieces(chess.QUEEN, mover)) + list(

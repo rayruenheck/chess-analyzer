@@ -178,6 +178,49 @@ CREATE TABLE IF NOT EXISTS user_api_keys (
     created_at TEXT DEFAULT (datetime('now'))
 );
 
+-- Questions built from a move, by rule version. Ones not worth asking are kept too, with
+-- kind "skip", so the engine is not asked about them again.
+CREATE TABLE IF NOT EXISTS questions (
+    question_id TEXT PRIMARY KEY,
+    rule_version INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    theme TEXT,
+    phase TEXT,
+    -- Null for positions from Lichess.
+    game_id TEXT,
+    ply INTEGER,
+    data_json TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS questions_game_idx ON questions (game_id);
+
+-- Every answer a logged-in player gives, one row per step. Progress is always worked out
+-- from these rows, never stored.
+CREATE TABLE IF NOT EXISTS answers (
+    answer_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id TEXT NOT NULL,
+    player TEXT NOT NULL,
+    step TEXT NOT NULL,
+    answer TEXT,
+    result TEXT,
+    ms_taken INTEGER,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS answers_player_idx ON answers (player);
+
+-- "This answer is wrong". Guests can send one too, so player can be null.
+CREATE TABLE IF NOT EXISTS flags (
+    flag_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id TEXT NOT NULL,
+    player TEXT,
+    answer TEXT,
+    reason TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
 -- Logins that have started but not finished, each tied to one browser's cookie.
 CREATE TABLE IF NOT EXISTS pending_logins (
     token_hash TEXT PRIMARY KEY,

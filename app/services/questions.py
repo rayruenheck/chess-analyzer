@@ -65,6 +65,7 @@ def judge_reply(fen_before: str, fen_after: str, now: dict, line: dict) -> dict:
         "points": kept,
         "mate": mate,
         "forcing": after.is_capture(move) or after.gives_check(move),
+        "line": line["pv"][:REPLY_PLIES],
         "hurts": cost >= MISTAKE_WIN_PCT and (mate or kept >= 1),
     }
 
@@ -85,6 +86,19 @@ def _has_forcing_move(board: chess.Board) -> bool:
     return any(board.is_capture(move) or board.gives_check(move) for move in board.legal_moves)
 
 
+def _unfit(fen_before: str, move_uci: str, now: dict) -> str | None:
+    """Reasons to skip a move that can be seen before looking at any reply."""
+    before = chess.Board(fen_before)
+    if before.is_check():
+        return "in_check"
+    if before.legal_moves.count() < 3:
+        return "forced"
+    if not MIN_CHANCE <= chance(now, before.turn) <= MAX_CHANCE:
+        return "decided"
+    before.push_uci(move_uci)
+    return "game_over" if before.is_game_over() else None
+
+
 def build_question(
     fen_before: str,
     move_uci: str,
@@ -102,20 +116,14 @@ def build_question(
     already, "allowed" was created by the move itself. Where nothing hurts, "handled"
     dealt with a real threat and "quiet" had none to deal with.
     """
+    if reason := _unfit(fen_before, move_uci, now):
+        return {"skip": reason}
+    if not replies:
+        return {"skip": "game_over"}
     before = chess.Board(fen_before)
-    me = before.turn
     played = chess.Move.from_uci(move_uci)
     after = before.copy(stack=False)
     after.push(played)
-
-    if before.is_check():
-        return {"skip": "in_check"}
-    if before.legal_moves.count() < 3:
-        return {"skip": "forced"}
-    if after.is_game_over() or not replies:
-        return {"skip": "game_over"}
-    if not MIN_CHANCE <= chance(now, me) <= MAX_CHANCE:
-        return {"skip": "decided"}
     if _is_even_trade(before, played, after, replies[0]["pv"][0]):
         return {"skip": "even_trade"}
 
@@ -154,6 +162,8 @@ def build_question(
             [chess.Move.from_uci(uci) for uci in replies[0]["pv"][:6]]
         ),
         "better_san": before.san(chess.Move.from_uci(now["pv"][0])),
+        "better_uci": now["pv"][0],
+        "threats": threats,
         "before": now,
         "replies": judged,
     }
@@ -187,19 +197,36 @@ def grade_reply(question: dict, answer: dict | None) -> str:
 
 
 async def question_for_move(
-    fen_before: str, move_uci: str, move_number: int | None = None, depth: int | None = None
+    fen_before: str,
+    move_uci: str,
+    move_number: int | None = None,
+    depth: int | None = None,
+    now: dict | None = None,
+    reply: dict | None = None,
 ) -> dict:
-    """Runs the engine on one move from a game and builds its question."""
+    """Runs the engine on one move from a game and builds its question.
+
+    `now` and `reply` are the engine's lines before and after the move, when the game's
+    analysis has them. They show most poor questions up without running the engine, which
+    is what takes the time.
+    """
     after = chess.Board(fen_before)
     after.push_uci(move_uci)
     if after.is_game_over():
         return {"skip": "game_over"}
-    now, replies, threats = await asyncio.gather(
-        stockfish_engine.analyse_lines(fen_before, depth),
+    if now is None:
+        now = (await stockfish_engine.analyse_lines(fen_before, depth))[0]
+    if reason := _unfit(fen_before, move_uci, now):
+        return {"skip": reason}
+    if reply is not None:
+        first_look = build_question(fen_before, move_uci, now, [reply])
+        if "skip" in first_look:
+            return first_look
+    replies, threats = await asyncio.gather(
         stockfish_engine.analyse_lines(after.fen(), depth, count=3),
-        find_threats(fen_before, depth),
+        find_threats(fen_before, depth, now),
     )
-    return build_question(fen_before, move_uci, now[0], replies, threats, move_number)
+    return build_question(fen_before, move_uci, now, replies, threats, move_number)
 
 
 async def grade_answer(question: dict, answer_uci: str | None, depth: int | None = None) -> dict:
