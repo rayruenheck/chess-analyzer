@@ -15,8 +15,10 @@ across forty games never appears among them; since naming that habit is the whol
 job, _report_moments samples deliberately rather than taking the tail.
 """
 
+import asyncio
 import json
 import logging
+import random
 
 import chess
 
@@ -24,7 +26,7 @@ from app.config import settings
 from app.db import get_db
 from app.schemas import GameFeedback, MoveFeedback, OpeningCoach, PlayerReport
 from app.services import cache, classify, evaluation, explorer, facts, insights, llm, position, puzzles
-from app.services import motifs, probes, tablebase
+from app.services import motifs, probes, questions, tablebase
 from app.services import validate
 from app.services import jobs as jobs_service
 from app.services.citations import GameIndex
@@ -909,6 +911,68 @@ async def coach_opening(
     }
 
 
+# Enough to compare, few enough to check in well under a minute.
+THREAT_SAMPLE = 20
+
+
+async def threat_base_rate(job_id: str, speed: str | None = None) -> dict | None:
+    """The comparison below, for the moves in a job's games where there was still a fight.
+
+    Kept apart from the report, which must not wait for the engine. Every position checked
+    is saved as a question, so only the first look at a set of games takes long.
+    """
+    games = [
+        g for g in await list_games(job_id)
+        if g["analyzed"] and (not speed or g["speed"] == speed)
+    ][:REPORT_GAMES]
+    moves = []
+    for game in games:
+        for ply in await _load_plies(game["game_id"], settings.stockfish_default_depth):
+            chance = classify.win_probability(ply["score_cp_before"], ply["mate_in_before"])
+            # The engine has nothing to say about threats in a game that is already decided.
+            if chance is None or not questions.MIN_CHANCE <= 100 * chance <= questions.MAX_CHANCE:
+                continue
+            move = _annotate(ply, game)
+            if move["side_to_move"] == game["user_color"]:
+                moves.append(move)
+    return await _threat_base_rate(moves, games)
+
+
+async def _threat_base_rate(moves: list[dict], games: list[dict]) -> dict | None:
+    """How often something was already threatened before the worst moves, and before good ones.
+
+    "The threat was already there" sounds like a diagnosis, but threats are common before
+    good moves too. Neither number means much without the other.
+    """
+    from app.services import practice
+
+    by_id = {game["game_id"]: game for game in games}
+    worst = sorted(
+        (m for m in moves if m["severity"] in ("blunder", "mistake")),
+        key=lambda m: -(m.get("win_prob_lost") or 0),
+    )[:THREAT_SAMPLE]
+    good = [m for m in moves if m["severity"] == "ok" and m["move_number"] > 6]
+    # The same ones every time, so that opening a saved report asks the engine nothing new.
+    good = random.Random(len(good)).sample(good, min(THREAT_SAMPLE, len(good)))
+
+    # Two at a time, so that somebody practising meanwhile still gets the engine.
+    turns = asyncio.Semaphore(2)
+
+    async def threatened(move: dict) -> bool | None:
+        async with turns:
+            return await practice.threatened(practice.own_spot(by_id[move["game_id"]], move))
+
+    found = await asyncio.gather(*(threatened(m) for m in worst + good))
+    before_worst = [f for f in found[: len(worst)] if f is not None]
+    before_good = [f for f in found[len(worst) :] if f is not None]
+    if not before_worst or not before_good:
+        return None
+    return {
+        "mistakes": {"threatened": sum(before_worst), "of": len(before_worst)},
+        "good_moves": {"threatened": sum(before_good), "of": len(before_good)},
+    }
+
+
 async def build_report(
     job_id: str,
     depth: int | None = None,
@@ -1125,9 +1189,18 @@ async def build_report(
             "Report for %s contains unsupported content: moves=%s numbers=%s",
             job_id, grounding["invented_moves"], grounding["invented_numbers"],
         )
+    # Added after the model has answered, and outside the payload, so that saved reports
+    # keep their cache key and are not billed again.
+    for theme in feedback["weaknesses"] + feedback["strengths"]:
+        theme["basis"] = facts.basis(theme.get("evidence") or [], payload["facts"], len(per_game))
     return {
         "statistics": payload["overall"],
-        "facts": payload["facts"],
+        "sample": {
+            "games": len(per_game),
+            "moves": len(all_moves),
+            "blunders": payload["overall"]["severity_counts"].get("blunder", 0),
+        },
+        "facts": [fact | {"sample": facts.sample_words(fact)} for fact in payload["facts"]],
         "grounding": grounding,
         "by_time_control": payload["by_time_control"],
         "openings": payload["openings"],

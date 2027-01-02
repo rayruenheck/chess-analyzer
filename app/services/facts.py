@@ -16,6 +16,8 @@ from small samples" is an instruction a model can rationalise its way around;
 mechanically.
 """
 
+import re
+
 # A rate over fewer moves than this is noise dressed as a finding.
 MIN_MOVES_FOR_A_RATE = 30
 # A count-based claim (games, conversions) needs far fewer to be worth stating,
@@ -129,6 +131,42 @@ def build(payload: dict) -> list[dict]:
           floor=MIN_EVENTS_FOR_A_COUNT)
 
     return facts
+
+
+# Under this many games everything in a report is an early guess.
+MIN_GAMES_FOR_A_HABIT = 10
+
+_SAMPLES = (
+    ("score in ", "games"),
+    ("winning positions", "winning positions"),
+    ("of a sitting", "sittings of three or more games"),
+    ("share of blunders punished", "blunders"),
+)
+
+
+def sample_words(fact: dict) -> str | None:
+    """What a number was counted over, such as "412 moves"."""
+    if fact.get("n") is None or "went unpunished" in fact["statement"]:
+        return None
+    counted = next((w for part, w in _SAMPLES if part in fact["statement"]), "moves")
+    return f"{fact['n']} {counted}"
+
+
+def basis(evidence: list[str], facts: list[dict], games: int) -> dict:
+    """How much a claim rests on: its thinnest sample, and whether that is too thin.
+
+    Worked out here, after the report is written, so the model has no say in it.
+    """
+    ids = set(re.findall(r"\bF\d+\b", " ".join(evidence)))
+    cited = [fact for fact in facts if fact["id"] in ids]
+    sized = [fact for fact in cited if fact.get("n") is not None]
+    thinnest = min(sized, key=lambda fact: (fact["sufficient"], fact["n"]), default=None)
+    return {
+        "sample": sample_words(thinnest) if thinnest else None,
+        "early": games < MIN_GAMES_FOR_A_HABIT
+        or not cited
+        or not any(fact["sufficient"] for fact in cited),
+    }
 
 
 def summary(facts: list[dict]) -> dict:
