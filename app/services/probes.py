@@ -167,3 +167,200 @@ async def enrich(moments: list[dict], depth: int | None = None) -> list[dict]:
         return {**moment, "why": found} if found else moment
 
     return list(await asyncio.gather(*(one(m) for m in moments)))
+
+
+# --------------------------------------------------------------------------- #
+# The threat rule
+# --------------------------------------------------------------------------- #
+
+# Bump this whenever a change to the rules here or in questions.py could change an
+# answer, so saved answers are never mixed with ones judged differently.
+RULE_VERSION = 1
+
+# Whole points, because "wins a point" has to mean the same for every trade. With
+# the centipawn values, rook for bishop and pawn would not count as winning anything.
+POINTS = {
+    chess.PAWN: 1,
+    chess.KNIGHT: 3,
+    chess.BISHOP: 3,
+    chess.ROOK: 5,
+    chess.QUEEN: 9,
+    chess.KING: 0,
+}
+THREAT_MIN_DROP_CP = 100
+THREAT_PLIES = 8
+THREAT_MATE_IN = 3
+MATE_CP = 10000
+
+
+def points(board: chess.Board, colour: bool) -> int:
+    return sum(
+        POINTS[piece.piece_type] * (1 if piece.color == colour else -1)
+        for piece in board.piece_map().values()
+    )
+
+
+def score_for(line: dict, colour: bool) -> int:
+    """An engine line's score in centipawns from `colour`'s side, mate as +/-MATE_CP."""
+    mate = line.get("mate_in")
+    white = (MATE_CP if mate > 0 else -MATE_CP) if mate is not None else line["score_cp"]
+    return white if colour == chess.WHITE else -white
+
+
+def mates_within(line: dict, colour: bool, moves: int) -> bool:
+    mate = line.get("mate_in")
+    if mate is None:
+        return False
+    return 0 < (mate if colour == chess.WHITE else -mate) <= moves
+
+
+def points_kept(
+    board: chess.Board, pv: list[str], colour: bool, baseline: int, plies: int
+) -> int:
+    """Points `colour` is up after about `plies` moves of a line, against `baseline`.
+
+    Counting at a fixed move can land in the middle of a trade, with one side's
+    capture played and the recapture still to come. So a trade that is under way is
+    played out first, but one that only starts later is not. If the line ends before
+    things settle, the lower of the last two counts is used, so a gain about to be
+    taken back is not counted.
+    """
+    line = board.copy(stack=False)
+    gained = []
+    trading = False
+    for uci in pv:
+        move = chess.Move.from_uci(uci)
+        capture = line.is_capture(move)
+        if len(gained) >= plies and not (trading and capture):
+            return gained[-1]
+        trading = capture
+        line.push(move)
+        gained.append(points(line, colour) - baseline)
+    return min(gained[-2:]) if gained else 0
+
+
+def skip_turn(fen: str) -> chess.Board | None:
+    """The position if the side to move passed. None when it is in check."""
+    board = chess.Board(fen)
+    if board.is_check():
+        return None
+    board.push(chess.Move.null())
+    # Rebuilt without history: a null move cannot be sent to the engine.
+    return chess.Board(board.fen())
+
+
+def judge_threats(fen: str, now: dict, lines: list[dict]) -> list[dict]:
+    """What the opponent threatens in `fen`, where the player is about to move.
+
+    `now` is the engine's line for `fen`. `lines` are its top lines after the
+    player skips the turn.
+
+    A worse score alone is not a threat. If the player could win a free queen,
+    skipping the turn loses that chance, and nothing was threatened at all. So the
+    opponent's line also has to mate, or win material and still have it at the end.
+    """
+    skipped = skip_turn(fen)
+    if skipped is None:
+        return []
+    them = skipped.turn
+    me = not them
+    baseline = points(skipped, them)
+    score_now = score_for(now, me)
+
+    threats = []
+    biggest = None
+    for line in lines:
+        pv = line["pv"][:THREAT_PLIES]
+        drop = score_now - score_for(line, me)
+        biggest = drop if biggest is None else biggest
+        mate = mates_within(line, them, THREAT_MATE_IN)
+        kept = points_kept(skipped, line["pv"], them, baseline, THREAT_PLIES)
+        if drop < THREAT_MIN_DROP_CP or drop < biggest / 2 or not (mate or kept >= 1):
+            continue
+
+        first = chess.Move.from_uci(pv[0])
+        squares = {first.from_square, first.to_square}
+        walk = skipped.copy(stack=False)
+        for uci in pv:
+            move = chess.Move.from_uci(uci)
+            if walk.turn == them and walk.is_capture(move):
+                squares.add(move.to_square)
+            walk.push(move)
+        threats.append(
+            {
+                "uci": pv[0],
+                "san": skipped.san(first),
+                "squares": sorted(chess.square_name(square) for square in squares),
+                "points": kept,
+                "mate": mate,
+                "drop_cp": drop,
+            }
+        )
+    return threats
+
+
+async def find_threats(
+    fen: str, depth: int | None = None, now: dict | None = None
+) -> list[dict] | None:
+    """Runs the threat rule on a position. None when it cannot be asked there.
+
+    `now` is the engine's line for `fen`, when the caller already has it.
+    """
+    skipped = skip_turn(fen)
+    if skipped is None or skipped.is_game_over():
+        return None
+    if now is None:
+        found, lines = await asyncio.gather(
+            stockfish_engine.analyse_lines(fen, depth),
+            stockfish_engine.analyse_lines(skipped.fen(), depth, count=3),
+        )
+        now = found[0] if found else None
+    else:
+        lines = await stockfish_engine.analyse_lines(skipped.fen(), depth, count=3)
+    return judge_threats(fen, now, lines) if now else None
+
+
+async def grade_threat_tap(
+    fen: str, square: str | None, threats: list[dict], depth: int | None = None
+) -> str:
+    """Grades "What is your opponent threatening?": right, wrong, missed or attacked.
+
+    `square` is None for "nothing serious". "attacked" means the piece can be taken
+    but the player gets it back, which is neither right nor wrong.
+
+    The rule lists only squares from the engine's own top lines, and that list has
+    gaps: a second piece that is just as lost may not be on it. So captures from or
+    onto the tapped square are looked at one by one before the answer is refused.
+    """
+    if square is None:
+        return "missed" if threats else "right"
+    if any(square in threat["squares"] for threat in threats):
+        return "right"
+
+    skipped = skip_turn(fen)
+    if skipped is None:
+        return "wrong"
+    tapped = chess.parse_square(square)
+    captures = [
+        move.uci()
+        for move in skipped.legal_moves
+        if skipped.is_capture(move) and tapped in (move.from_square, move.to_square)
+    ]
+    if not captures:
+        return "wrong"
+    # With no threat on the board, a worse score only means the turn was worth
+    # something, so it cannot turn an attacked piece into a lost one.
+    if threats:
+        now, *tried = await asyncio.gather(
+            stockfish_engine.analyse_lines(fen, depth),
+            *(
+                stockfish_engine.analyse_lines(skipped.fen(), depth, only_move=uci)
+                for uci in captures
+            ),
+        )
+        me = not skipped.turn
+        needed = max(THREAT_MIN_DROP_CP, max(threat["drop_cp"] for threat in threats) / 2)
+        for lines in tried:
+            if lines and score_for(now[0], me) - score_for(lines[0], me) >= needed:
+                return "right"
+    return "attacked"

@@ -24,6 +24,23 @@ true about a move. Claude only decides how to say it.
 - **The model only runs on games you open.** The bulk analysis job never calls it,
   and every response is cached by a hash of the exact request.
 
+## Practice
+
+The page opens on Practice: rounds of five positions, answered before anything is
+explained. It works without games, a login or a Claude key.
+
+- **What does your opponent play now?** The main question, in every phase. About half the
+  time the answer is "nothing serious", so there isn't always a trick.
+- **What is your opponent threatening?** Asked before your move instead of after it.
+- **What do you play here?** Openings you reach often or went wrong in, graded by
+  Stockfish and shown next to what players at your level choose.
+- **Win, draw or loss?** Endgames of up to seven pieces, graded by the tablebase. Then
+  play a move that keeps the result.
+
+Positions come from your own games and from the games behind Lichess puzzles, seen from
+the side that made the mistake. With a login, answers are saved and the ones you missed
+come back after a few days. The page is never sent the answer before you give yours.
+
 ## What it found in my own games
 
 100 of my games, around 1500 on Chess.com: 2,946 moves and 156 blunders.
@@ -158,7 +175,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-285 tests, about 20 seconds, and safe to run at any time: **no test reaches the network or
+399 tests, about 35 seconds, and safe to run at any time: **no test reaches the network or
 touches `data/chess_analyzer.db`.** Every model call is stubbed (they cost money),
 every platform and explorer call is stubbed (rate limits and flakiness), Stockfish is
 never launched, and each test gets a fresh SQLite file under `tmp_path`. The `client`
@@ -177,8 +194,20 @@ GitHub runs them on every pull request and on `main` (`.github/workflows/tests.y
 | `tests/test_hosting.py` | What changes on a public server: address, switched-off routes, start-up checks |
 | `tests/test_play.py` | Trying other moves from a game: legal moves only, promotion, mate and draws |
 | `tests/test_puzzles.py` | Picking a puzzle theme from a report, and preparing Lichess's puzzles for the board |
+| `tests/test_questions.py` | The question rules: what gets asked, how an answer is graded, and the labelled positions, replayed from saved engine lines |
+| `tests/test_practice.py` | Practice rounds: where positions come from, grading each question type, saving answers, and progress |
+| `tests/test_report_basis.py` | What each coaching claim rests on, and threats before good moves as well as bad ones |
 | `tests/test_reports.py` | Background reports: shared while being written, never billed twice |
 | `tests/test_citations.py` | Game numbering, and resolving the model's `[G3#47]` tokens into links that cannot point at the wrong position |
+
+The question rules also have two scripts that do use the real engine. Run the first
+after changing a rule; the second prints questions from a player's own games to judge
+by hand, and saves nothing to the database.
+
+```bash
+python -m scripts.check_rules --save
+python -m scripts.try_questions chesscom NAME --games 25 --questions 20
+```
 
 `seed()` writes rows rather than running the pipeline, which keeps the endpoint tests
 off Stockfish and lets them assert on states a successful run never produces — a
@@ -298,7 +327,7 @@ naming that is how a report fills with patterns that are not there. Critical mom
 were cut from 25 to 12 in the same change: a dozen examples plus real rates beats a
 long tail of ties, and costs fewer tokens.
 
-The report tab renders all of this — both accuracy figures, and the blunder-rate
+The Progress screen renders all of this — both accuracy figures, and the blunder-rate
 breakdowns as bars on one shared scale with a tick at the player's overall rate, so
 each bucket reads as above or below their own average.
 
@@ -353,6 +382,13 @@ sidebar.
   `theory_confidence` makes it state whether the line is mainline or an obscure sideline
   it should not recite theory for. It is also told to separate a mistake from a choice --
   a move that steers somewhere else is a different plan, not automatically a fault.
+- `POST /questions/round` -- `{"job_id": null, "focus": "mixed", "seen": []}`. Up to five
+  questions. `focus` is `mixed`, `opening`, `middlegame` or `endgame`.
+- `POST /questions/{id}/answer` -- grades one step. Saved only with a login.
+- `POST /questions/{id}/flag` -- "This answer is wrong", with an optional reason.
+- `GET /questions/progress` -- right and total by area and by pattern. Needs a login.
+- `GET /feedback/threats/{job_id}?speed=blitz` -- how often a threat stood before the
+  worst moves and before good ones. Engine only, and slow the first time.
 - `GET /feedback/report/{job_id}?speed=blitz` -- the cross-game report, and the reason
   this app exists. A single game's blunder is noise; the same blunder in eight games
   out of twenty is a habit, and only this tier can see that. Runs at `high` effort.
@@ -426,7 +462,7 @@ against what a player actually did
 
 ## Storage model
 
-SQLite at `data/chess_analyzer.db` (auto-created on startup, gitignored). Three
+SQLite at `data/chess_analyzer.db` (auto-created on startup, gitignored). Four
 kinds of tables, kept deliberately separate:
 
 - **Position cache** (`evaluations`, `move_evaluations`, `explorer_cache`) — keyed
@@ -438,6 +474,9 @@ kinds of tables, kept deliberately separate:
 - **Coaching cache** (`llm_feedback`) -- keyed by a SHA-256 of the model, prompt
   version and exact request payload. Bumping `PROMPT_VERSION` in `llm.py` retires
   every cached response generated under the old system prompt.
+- **Practice** (`questions`, `answers`, `flags`) -- questions are built once per position
+  and rule version, including the ones not worth asking. Progress is always worked out
+  from `answers`, never stored.
 - **Per-game facts** (`games`, `game_plies`, `jobs`) — one row per ply per game
   (`game_id`, `ply`, `fen_before`, `fen_after`, `move_uci`, `move_san`, `mover`),
   tied to the job that produced it, plus one `games` row per game recording which

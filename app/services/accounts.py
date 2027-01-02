@@ -143,6 +143,8 @@ async def sign_in_or_link(
                 "WHERE platform = ? AND platform_id = ?",
                 (user_id, username, platform, platform_id),
             ),
+            ("UPDATE answers SET player = ? WHERE player = ?", (user_id, owner)),
+            ("UPDATE flags SET player = ? WHERE player = ?", (user_id, owner)),
             ("DELETE FROM sessions WHERE user_id = ?", (owner,)),
             ("DELETE FROM users WHERE user_id = ?", (owner,)),
         ]

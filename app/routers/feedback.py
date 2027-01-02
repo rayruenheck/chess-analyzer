@@ -167,6 +167,15 @@ async def coach_opening(
         raise _upstream(exc) from exc
 
 
+@router.get("/threats/{job_id}")
+async def threat_base_rate(job_id: str = Depends(job_or_saved), speed: str | None = None):
+    """How often a threat stood before the worst moves and before good ones. Engine only.
+
+    Null when there are too few games to compare.
+    """
+    return await feedback.threat_base_rate(job_id, speed)
+
+
 async def _collect(report: asyncio.Task) -> dict:
     try:
         # Shielded: the reader leaving must not stop a report others may be waiting for.
